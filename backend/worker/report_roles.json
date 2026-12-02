@@ -3,6 +3,7 @@
   ["studentId", "^(?:mssv|mshs|msv|masv|mahs|masohs|masosv|mahocsinh|masinhvien|mssinhvien|masohocsinh|masosinhvien|studentid)$"],
   ["score:component:", "^diem(?:tp|thanhphan)([0-9]+)$"],
   ["score:regular:", "^(?:ddg|dg|diem)?(?:tx|thuongxuyen)([0-9]+)$"],
+  ["score:regular:1", "^(?:ddg|dg|diem)?(?:tx|thuongxuyen)$"],
   ["score:midterm", "^(?:ddg|dg|diem)?(?:gk|giuaky)$"],
   ["score:endterm", "^(?:ddg|dg|diem)?(?:ck|cuoiky)$"],
   ["score:exam", "^(?:diem)?(?:thi(?:ketthuc)?|kt(?:hp)?|ketthuchocphan)(?:trso[0-9]*)?$"],

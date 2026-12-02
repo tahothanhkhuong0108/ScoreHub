@@ -64,6 +64,7 @@ export async function processPhotoPage(
         path: filename,
         outputDir: path.join(storage, "derived", randomUUID()),
         ...(hintProfile ? { profile: hintProfile } : {}),
+        ...(structure ? { skipScoreRefinement: true } : {}),
       },
       120_000,
     );

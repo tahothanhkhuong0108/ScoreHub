@@ -141,7 +141,7 @@ def read_numeric_cells(engine, images, digits=None, needs_constraint=None):
     found = []
     for first in range(0, len(images), 6):
         group = images[first:first + 6]
-        ratio = max(3.0, *(item.shape[1] / item.shape[0] for item in group))
+        ratio = min(10.0, max(3.0, *(item.shape[1] / max(1, item.shape[0]) for item in group)))
         ratio = math.ceil(ratio * 6) / 6
         batch = np.stack([decoder.resize_norm_img(item, ratio) for item in group])
         probabilities = decoder.session(batch)

@@ -28,6 +28,10 @@ PROFILES = {
         STUDENT_ID, None, None, None, None, None, ("score:component:1", "Điểm TP 1"),
         ("score:component:2", "Điểm TP 2"), ("score:exam", "Điểm thi kết thúc"),
     ),
+    "schoolTermCompact": (
+        ORDINAL, STUDENT_ID, None, None,
+        ("score:regular:1", "ĐĐGtx"), *EXAMS, ("score:average", "ĐTB học kỳ"),
+    ),
     "schoolTerm": (
         ORDINAL, STUDENT_ID, None, None, *REGULAR, *EXAMS, ("score:average", "ĐTB học kỳ"),
     ),
@@ -44,6 +48,10 @@ PROFILE_META = {
         3: ("birthDate", "Ngày sinh"),
         4: ("homeroom", "Lớp SH"),
         5: ("sheetCount", "Số tờ"),
+    },
+    "schoolTermCompact": {
+        2: ("studentName", "Họ và tên học sinh"),
+        3: ("birthDate", "Ngày sinh"),
     },
     "schoolTerm": {
         2: ("studentName", "Họ và tên học sinh"),
@@ -80,6 +88,21 @@ def column_role(label):
         match = pattern.fullmatch(key)
         if match:
             return role + (match[1] if match.lastindex else "")
+    # Forgiving OCR-glitch matches for small or tilted printed table headers
+    if re.fullmatch(r"m[a4]h[o0]cs[i1l]n[h]?|m[a4]s[o0]h[o0]cs[i1l]nh?", key):
+        return "studentId"
+    if re.fullmatch(r"h[o0]v[a4]t[e3]n(?:h[o0][ce]s[i1l]n[h]?|s[i1l]nhv[i1l][e3]n)?", key):
+        return "studentName"
+    if re.fullmatch(r"ng[a4]ys[i1l]nh?", key):
+        return "birthDate"
+    if re.fullmatch(r"(?:ddg|dg|dd9)(?:t[xnm]|1x|lx|in|ix)", key):
+        return "score:regular:1"
+    if re.fullmatch(r"(?:ddg|dg|dd9)(?:g[ka4]|9k)", key):
+        return "score:midterm"
+    if re.fullmatch(r"(?:ddg|dg|dd9)(?:c[kh]|ek)", key):
+        return "score:endterm"
+    if re.fullmatch(r"dtb(?:m[hn]k?|hk)", key):
+        return "score:average"
     return None
 
 
@@ -229,7 +252,7 @@ def profile_matches(profile, image, xs, ys, first_row, columns, recognize, grade
         return False
     if id_index and widths[0] >= widths[1]:
         return False
-    if len(profile) in (11, 14) and widths[2] <= widths[1]:
+    if len(profile) in (8, 11, 14) and widths[2] <= widths[1]:
         return False
 
     id_shape = stt_shape = score_shape = 0
@@ -254,7 +277,7 @@ def profile_start(image, xs, ys, profile, recognize):
     return 0 if sum(c.isdigit() for c in raw) >= 4 else 1
 
 
-def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recognize, grade):
+def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recognize, grade, detect_text=None):
     import cv2
     import numpy as np
 
@@ -340,16 +363,80 @@ def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recogni
                 best = (score, image, transform, width, height, xs, ys, first_row, columns)
         if best is not None and any(r.startswith("score:") for r, _ in best[8].values()):
             break
+        # Fast path: if upright 0-deg grid detection failed, try angle-invariant text reader
+        # immediately before wasting time sweeping 90/270/180 straight-line grids.
+        if (
+            best is None
+            and rotations == (0,)
+            and detect_text is not None
+            and not payload.get("skipTextFallback")
+        ):
+            from text_table_ocr import scan_report_by_text
+            text_scan = scan_report_by_text(
+                payload,
+                detect_text=detect_text,
+                recognize=recognize,
+                grade=grade,
+                column_role=column_role,
+            )
+            if text_scan.get("rows") and any(
+                c["role"].startswith("score:") for c in text_scan.get("columns", [])
+            ):
+                return text_scan
+            # Avoid running scan_report_by_text a second time below
+            detect_text = None
 
-    if best is None:
-        return {
-            "columns": [], "rows": [],
-            "warnings": ["Chưa xác định được lưới và tiêu đề STT, mã hoặc điểm trên ảnh."],
-        }
-    _, image, transform, width, height, xs, ys, first_row, columns = best
-    original_headers = ys[:first_row]
-    row_lines = original_headers + regular_rows(ys[first_row:])
-    return read_report_grid(image, transform, width, height, xs, row_lines[first_row:], columns, recognize)
+    result = None
+    if best is not None:
+        _, image, transform, width, height, xs, ys, first_row, columns = best
+        original_headers = ys[:first_row]
+        row_lines = original_headers + regular_rows(ys[first_row:])
+        result = read_report_grid(image, transform, width, height, xs, row_lines[first_row:], columns, recognize)
+
+    def _valid_id_count(scan_obj):
+        if not scan_obj or not scan_obj.get("rows"):
+            return 0
+        cols = scan_obj.get("columns", [])
+        id_i = next((i for i, c in enumerate(cols) if c["role"] == "studentId"), -1)
+        if id_i < 0:
+            return len(scan_obj["rows"])
+        return sum(
+            1 for r in scan_obj["rows"]
+            if len(r) > id_i and sum(ch.isdigit() for ch in str(r[id_i].get("raw", ""))) >= 4
+        )
+
+    has_good_grid = (
+        result is not None
+        and bool(result.get("rows"))
+        and any(c["role"].startswith("score:") for c in result.get("columns", []))
+        and _valid_id_count(result) >= max(1, len(result["rows"]) * 0.35)
+    )
+    if not has_good_grid and detect_text is not None and not payload.get("skipTextFallback"):
+        from text_table_ocr import scan_report_by_text
+        text_scan = scan_report_by_text(
+            payload,
+            detect_text=detect_text,
+            recognize=recognize,
+            grade=grade,
+            column_role=column_role,
+        )
+        if text_scan.get("rows") and (
+            result is None
+            or not result.get("rows")
+            or _valid_id_count(text_scan) > _valid_id_count(result)
+            or (
+                any(c["role"].startswith("score:") for c in text_scan.get("columns", []))
+                and not any(c["role"].startswith("score:") for c in result.get("columns", []))
+            )
+        ):
+            return text_scan
+
+    if result is not None:
+        return result
+    return {
+        "columns": [], "rows": [],
+        "warnings": ["Chưa xác định được lưới và tiêu đề STT, mã hoặc điểm trên ảnh."],
+    }
 
 
 def calibrated_report_image(filename, recognize):

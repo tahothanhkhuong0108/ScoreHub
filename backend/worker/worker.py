@@ -90,6 +90,26 @@ def recognize(crop, numeric=False):
             confidence=min(confidence,.89)
     return text,confidence
 
+def detect_page_text(image):
+    import numpy as np
+    if image is None or image.size == 0:
+        return []
+    try:
+        output = engine()(image, use_det=True, use_cls=True, use_rec=True)
+    except Exception:
+        return []
+    boxes = getattr(output, 'boxes', None)
+    txts = getattr(output, 'txts', None)
+    scores = getattr(output, 'scores', None)
+    if boxes is None or txts is None or scores is None:
+        return []
+    items = []
+    for box, txt, score in zip(list(boxes), list(txts), list(scores)):
+        pts = np.asarray(box, dtype='float32')
+        if pts.shape == (4, 2) and str(txt).strip():
+            items.append((pts, str(txt).strip(), float(score)))
+    return items
+
 def order_corners(points):
     import numpy as np
     points = np.asarray(points, dtype='float32').reshape(4, 2)
@@ -166,11 +186,12 @@ def preprocess(filename, rotation=0):
             if try_warp_corners(quad):
                 break
 
-    # Fine deskew (+-5 deg) using long horizontal table rules so camera shots align cleanly
+    # Fine deskew (+-5 deg via Canny, or up to +-35 deg via adaptive Hough) so tilted camera shots align cleanly
     h_cur, w_cur = image.shape[:2]
     g2 = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
     e2 = cv2.Canny(cv2.GaussianBlur(g2, (3, 3), 0), 50, 150)
     lines = cv2.HoughLinesP(e2, 1, np.pi / 360, threshold=120, minLineLength=max(80, int(w_cur * .22)), maxLineGap=15)
+    deskewed = False
     if lines is not None:
         angles = []
         for x1, y1, x2, y2 in lines[:, 0]:
@@ -186,6 +207,36 @@ def preprocess(filename, rotation=0):
                 M3 = np.vstack([M, [0.0, 0.0, 1.0]]).astype('float32')
                 image = cv2.warpAffine(image, M, (w_cur, h_cur), borderValue=(255, 255, 255))
                 transform = M3 @ transform
+                deskewed = True
+    if not deskewed:
+        amask = cv2.adaptiveThreshold(g2, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 31, 5)
+        alines = cv2.HoughLinesP(amask, 1, np.pi / 180, threshold=110, minLineLength=max(80, int(w_cur * .18)), maxLineGap=20)
+        if alines is not None:
+            weighted = []
+            for x1, y1, x2, y2 in alines[:, 0]:
+                dx, dy = x2 - x1, y2 - y1
+                length = float(np.hypot(dx, dy))
+                ang = float(np.degrees(np.arctan2(dy, dx)))
+                if -35.0 <= ang <= 35.0 and length >= max(80, w_cur * .18):
+                    weighted.append((ang, length))
+            if len(weighted) >= 3:
+                best_a = max(weighted, key=lambda x: sum(l for a, l in weighted if abs(a - x[0]) <= 2.5))[0]
+                cluster = [a for a, _ in weighted if abs(a - best_a) <= 2.5]
+                if len(cluster) >= 3:
+                    med = float(np.median(cluster))
+                    if 0.4 <= abs(med) <= 35.0:
+                        M = cv2.getRotationMatrix2D((w_cur / 2.0, h_cur / 2.0), med, 1.0)
+                        if abs(med) > 5.0:
+                            cos_a, sin_a = abs(M[0, 0]), abs(M[0, 1])
+                            nw = int(round(h_cur * sin_a + w_cur * cos_a))
+                            nh = int(round(h_cur * cos_a + w_cur * sin_a))
+                            M[0, 2] += (nw - w_cur) / 2.0
+                            M[1, 2] += (nh - h_cur) / 2.0
+                        else:
+                            nw, nh = w_cur, h_cur
+                        M3 = np.vstack([M, [0.0, 0.0, 1.0]]).astype('float32')
+                        image = cv2.warpAffine(image, M, (nw, nh), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255))
+                        transform = M3 @ transform
 
     h, w = image.shape[:2]
     angle = int(rotation) % 360
@@ -380,22 +431,41 @@ def dispatch(payload):
             from ocr_report import PROFILES
             fallback_profiles = [p for p in PROFILES if p != hint_profile]
             for profile in fallback_profiles:
-                candidate = dispatch({**base_payload, 'profile': profile})
+                candidate = dispatch({**base_payload, 'profile': profile, 'skipTextFallback': True})
                 if candidate['rows'] and any(c['role'].startswith('score:') for c in candidate['columns']):
                     scan = candidate
                     break
         out = Path(payload['outputDir'])
         out.mkdir(parents=True, exist_ok=True)
         with Image.open(payload['path']) as original:
+            import cv2, numpy as np
             image = ImageOps.exif_transpose(original).convert('RGB')
+            bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
             for i, row in enumerate(scan['rows']):
-                points = [p for cell in row for p in cell['polygon']]
-                if not points:
+                polys = [cell['polygon'] for cell in row if cell.get('polygon') and len(cell['polygon']) == 4]
+                if not polys:
                     continue
-                box = (int(min(p[0] for p in points)*image.width), int(min(p[1] for p in points)*image.height),
-                       int(max(p[0] for p in points)*image.width)+1, int(max(p[1] for p in points)*image.height)+1)
+                first_p = np.asarray(polys[0], dtype='float32') * [image.width, image.height]
+                last_p = np.asarray(polys[-1], dtype='float32') * [image.width, image.height]
+                quad = np.array([first_p[0], last_p[1], last_p[2], first_p[3]], dtype='float32')
+                top_vec = quad[1] - quad[0]
+                tilt_deg = abs(float(np.degrees(np.arctan2(top_vec[1], top_vec[0]))))
                 filename = out / f'row-{i}.jpg'
-                image.crop(box).save(filename)
+                if tilt_deg > 2.5:
+                    rw = max(20, int(round(max(np.linalg.norm(quad[1] - quad[0]), np.linalg.norm(quad[2] - quad[3])))))
+                    rh = max(12, int(round(max(np.linalg.norm(quad[3] - quad[0]), np.linalg.norm(quad[2] - quad[1])))))
+                    pad = max(3, int(round(rh * 0.15)))
+                    dst = np.array([[pad, pad], [rw + pad - 1, pad], [rw + pad - 1, rh + pad - 1], [pad, rh + pad - 1]], dtype='float32')
+                    M = cv2.getPerspectiveTransform(quad, dst)
+                    warped = cv2.warpPerspective(bgr, M, (rw + 2 * pad, rh + 2 * pad), borderValue=(255, 255, 255))
+                    cv2.imwrite(str(filename), warped)
+                else:
+                    points = [p for poly in polys for p in poly]
+                    box = (max(0, int(min(p[0] for p in points)*image.width)),
+                           max(0, int(min(p[1] for p in points)*image.height)),
+                           min(image.width, int(max(p[0] for p in points)*image.width)+1),
+                           min(image.height, int(max(p[1] for p in points)*image.height)+1))
+                    image.crop(box).save(filename)
                 scan.setdefault('rowCrops', {})[str(i)] = str(filename)
         return scan
     if command=='report_ocr':
@@ -408,18 +478,20 @@ def dispatch(payload):
             scan = scan_report_image(
                 payload, preprocess=preprocess, detect_grid=detect_grid,
                 line_centers=line_centers, recognize=recognize, grade=grade,
+                detect_text=detect_page_text,
             )
-        model_path = MODEL_DIR / "PP-OCRv6_rec_small.onnx"
-        if not model_path.is_file():
-            model_path = Path(__file__).resolve().parents[2] / "AI/models/PP-OCRv6_rec_small.onnx"
-        if model_path.is_file():
-            small = small_number_reader(model_path)
-            scan = refine_scan(scan, payload['path'], small, grade,
-                               id_digits=payload.get("identifierDigits"))
-        else:
-            small = None
-        if scan['rows']:
-            scan = refine_handwritten_report(scan, payload['path'], payload.get('scoreDecimals'), small)
+        if not payload.get('skipScoreRefinement'):
+            model_path = MODEL_DIR / "PP-OCRv6_rec_small.onnx"
+            if not model_path.is_file():
+                model_path = Path(__file__).resolve().parents[2] / "AI/models/PP-OCRv6_rec_small.onnx"
+            if model_path.is_file():
+                small = small_number_reader(model_path)
+                scan = refine_scan(scan, payload['path'], small, grade,
+                                   id_digits=payload.get("identifierDigits"))
+            else:
+                small = None
+            if scan['rows']:
+                scan = refine_handwritten_report(scan, payload['path'], payload.get('scoreDecimals'), small)
         return scan
     if command=='render_ocr_report':
         from ocr_report import render_report
