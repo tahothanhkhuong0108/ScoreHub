@@ -7,17 +7,35 @@ ScoreHub ứng dụng trí tuệ nhân tạo (OCR cục bộ tốc độ cao) gi
 
 ---
 
-## 1. Yêu cầu môi trường trên máy mới
+## 1. Cài đặt TỪ CON SỐ 0 trên máy Windows trắng hoàn toàn (1 lệnh duy nhất!)
 
-1. **Node.js 20+** — https://nodejs.org/
-2. **Python 3.10 – 3.12** (nhớ tick *Add python.exe to PATH* khi cài) — https://www.python.org/downloads/
-3. **MongoDB Community Server** đang chạy tại `mongodb://127.0.0.1:27017` — https://www.mongodb.com/try/download/community
+Nếu máy mới **chưa cài bất cứ thứ gì** (chưa có Git, Node.js, Python, MongoDB, Tailscale):
+
+1. Mở **PowerShell** bằng quyền **Run as Administrator** (chuột phải biểu tượng Windows → *Terminal (Admin)* hoặc tìm *PowerShell* → *Run as administrator*).
+2. Chạy đúng **1 lệnh duy nhất** sau:
+```powershell
+irm https://raw.githubusercontent.com/tahothanhkhuong0108/ScoreHub/main/scripts/install-from-scratch.ps1 | iex
+```
+
+Script sẽ **tự động làm toàn bộ từ A → Z**:
+- Tự cài **Git**, **Node.js LTS**, **Python 3.11**, **MongoDB Community Server** (qua `winget`) và bật dịch vụ MongoDB.
+- Tự `git clone` mã nguồn ScoreHub về máy.
+- Tự chạy `npm install` (cả `frontend` và `backend`).
+- Tự tạo môi trường Python `.venv`, cài `RapidOCR` / `ONNX` và tải model OCR offline.
+- Tự khôi phục toàn bộ **15 collections MongoDB** (gồm sẵn 2 tài khoản, các lớp và toàn bộ file storage).
+- Hỏi tự động cài & bật **Tailscale Funnel** cổng `3001` luôn nếu bạn cần nối với Vercel.
+
+Sau khi chạy xong, chỉ cần gõ:
+```powershell
+cd ScoreHub
+npm start
+```
 
 ---
 
-## 2. Cài đặt & chạy nhanh sau khi `git clone`
+## 2. Cài đặt nhanh nếu máy đã có sẵn Git / Node / Python / MongoDB
 
-### Cách 1: Tự động 1 lệnh (Khuyên dùng trên Windows)
+### Cách 1: Tự động bằng `setup-all.ps1` (vẫn tự cài bù phần mềm nào còn thiếu)
 ```powershell
 git clone https://github.com/tahothanhkhuong0108/ScoreHub.git
 cd ScoreHub
