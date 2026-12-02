@@ -1,0 +1,188 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "sqlite"
+  url = "file:../storage/scorehub.db"
+}
+model User {
+  id String @id @default(cuid())
+  email String @unique
+  name String
+  passwordHash String
+  threshold Float @default(0.9)
+  geminiKey String?
+  createdAt DateTime @default(now())
+  sessions Session[]
+  classes Class[]
+  files Asset[]
+  imports ImportBatch[]
+  jobs Job[]
+  ocrReportRuns OcrReportRun[]
+  activities Activity[]
+}
+model Session {
+  id String @id
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+}
+model Class {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name String
+  subject String @default("")
+  term String @default("")
+  description String @default("")
+  archived Boolean @default(false)
+  importKey String?
+  workbookId String?
+  sheetName String?
+  identifierColumn Int @default(0)
+  columnsJson String @default("[]")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  students Student[]
+  pages Page[]
+  jobs Job[]
+  @@unique([ownerId, importKey])
+}
+model Student {
+  id String @id @default(cuid())
+  classId String
+  class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  externalId String
+  name String @default("")
+  homeroom String @default("")
+  ordinal Int
+  cells ScoreCell[]
+  @@unique([classId, externalId])
+}
+model ScoreCell {
+  id String @id @default(cuid())
+  studentId String
+  student Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  columnKey String
+  expectedValue String?
+  expectedAddress String?
+  finalGrade String?
+  revisions OcrRevision[]
+  reviews Review[]
+  @@unique([studentId, columnKey])
+}
+model Page {
+  id String @id @default(cuid())
+  classId String
+  class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  label String
+  ordinal Int
+  layoutJson String?
+  rowMappingJson String @default("{}")
+  variants PageVariant[]
+  revisions OcrRevision[]
+  observations Observation[]
+}
+model PageVariant {
+  id String @id @default(cuid())
+  pageId String
+  page Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  assetId String
+  asset Asset @relation(fields: [assetId], references: [id])
+  primary Boolean @default(false)
+}
+model Asset {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  originalName String
+  relativePath String
+  mime String
+  hash String
+  createdAt DateTime @default(now())
+  variants PageVariant[]
+  @@unique([ownerId, hash, originalName])
+}
+model OcrRevision {
+  id String @id @default(cuid())
+  cellId String
+  cell ScoreCell @relation(fields: [cellId], references: [id], onDelete: Cascade)
+  pageId String
+  page Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  assetId String
+  rawText String
+  value String?
+  confidence Float
+  bboxJson String
+  cropAssetId String?
+  processedAssetId String?
+  transformJson String?
+  provider String @default("local")
+  suggestion String?
+  createdAt DateTime @default(now())
+  reviews Review[]
+}
+model Review {
+  id String @id @default(cuid())
+  cellId String
+  cell ScoreCell @relation(fields: [cellId], references: [id], onDelete: Cascade)
+  revisionId String?
+  revision OcrRevision? @relation(fields: [revisionId], references: [id])
+  reviewerId String
+  confirmedValue String?
+  finalGrade String?
+  note String @default("")
+  previousJson String
+  createdAt DateTime @default(now())
+}
+model Observation {
+  id String @id @default(cuid())
+  pageId String
+  page Page @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  payloadJson String
+  createdAt DateTime @default(now())
+}
+model ImportBatch {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  payloadJson String
+  committed Boolean @default(false)
+  createdAt DateTime @default(now())
+}
+model Job {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  classId String
+  class Class @relation(fields: [classId], references: [id], onDelete: Cascade)
+  status String @default("queued")
+  pageIdsJson String
+  completed Int @default(0)
+  total Int
+  message String @default("")
+  error String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+model Activity {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  text String
+  classId String?
+  createdAt DateTime @default(now())
+}
+
+model OcrReportRun {
+  id String @id @default(cuid())
+  ownerId String
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  status String @default("queued")
+  version Int? @unique
+  itemsJson String
+  threshold Float
+  createdAt DateTime @default(now())
+
+  @@index([status, createdAt])
+}

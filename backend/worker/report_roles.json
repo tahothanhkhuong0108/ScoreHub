@@ -1,0 +1,18 @@
+[
+  ["ordinal", "^(?:stt|sott|sothutu|tt)$"],
+  ["studentId", "^(?:mssv|mshs|msv|masv|mahs|masohs|masosv|mahocsinh|masinhvien|mssinhvien|masohocsinh|masosinhvien|studentid)$"],
+  ["score:component:", "^diem(?:tp|thanhphan)([0-9]+)$"],
+  ["score:regular:", "^(?:ddg|dg|diem)?(?:tx|thuongxuyen)([0-9]+)$"],
+  ["score:midterm", "^(?:ddg|dg|diem)?(?:gk|giuaky)$"],
+  ["score:endterm", "^(?:ddg|dg|diem)?(?:ck|cuoiky)$"],
+  ["score:exam", "^(?:diem)?(?:thi(?:ketthuc)?|kt(?:hp)?|ketthuchocphan)(?:trso[0-9]*)?$"],
+  ["score:average:1", "^(?:dtb|diemtb|diemtrungbinh)(?:m)?(?:hk|hocky)(?:i|1)$"],
+  ["score:average:2", "^(?:dtb|diemtb|diemtrungbinh)(?:m)?(?:hk|hocky)(?:ii|2)$"],
+  ["score:average:year", "^(?:dtb|diemtb|diemtrungbinh)(?:m)?(?:cn|canam)$"],
+  ["score:average", "^(?:dtb|diemtb|diemtrungbinh)(?:m)?(?:hk|hocky)?$"],
+  ["score:reassessment", "^(?:diem)?(?:danhgialai|dgl|kiemtralai|thilai)$"],
+  ["score:total", "^diem(?:tong|tongket|tongcong|hocphan)$"],
+  ["score:number:", "^diem([0-9]+)$"],
+  ["score:general", "^diem$"],
+  ["score:other:", "^diem([a-z]{2,}[0-9]*)$"]
+]

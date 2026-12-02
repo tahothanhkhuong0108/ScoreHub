@@ -1,0 +1,12 @@
+.scanner{position:fixed;inset:0;z-index:1100;background:black;color:white;display:grid;grid-template-rows:minmax(64px,12%) minmax(0,1fr) minmax(124px,23%);height:100dvh}
+.scanner button{background:transparent;color:inherit;border:0;cursor:pointer;padding:10px;font:inherit}
+.scanner header,.scanner footer section{display:flex;align-items:center;gap:clamp(8px,3vw,28px);padding:0 4%}
+.scanner header{align-self:end;padding-bottom:12px}.scanner header span{flex:1}.scanner header b{background:white;color:black;border-radius:3px;padding:0 3px}
+.scanner main{position:relative;min-height:0;background:#111;overflow:hidden;padding:0;width:100%;max-width:none}
+.scanner video,.scanner svg:not(.lucide),.scanner .thirds{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none}
+.scanner .thirds{background-image:linear-gradient(90deg,transparent 99%,#fff9 99%),linear-gradient(transparent 99%,#fff9 99%);background-size:33.33% 33.33%}
+.scanner main p,.scanner .scan-mode{position:absolute;left:50%;transform:translateX(-50%);background:#181818c9;border-radius:24px;padding:4px}
+.scanner main p{top:1rem;width:max-content;max-width:85%;padding:10px 16px;text-align:center}
+.scanner .scan-mode{bottom:12px;display:flex;white-space:nowrap}.scanner .scan-mode button[aria-pressed=true]{background:#666;border-radius:22px}
+.scanner footer{text-align:center;background:#000}.scanner footer strong{display:inline-block;border-top:4px solid #19c7ad;color:#19c7ad;padding:10px}
+.scanner footer section{justify-content:space-evenly;margin:8px auto;max-width:640px}.scanner .shutter{border:4px solid #10c8b2;background:white;border-radius:50%;width:clamp(54px,9dvh,90px);aspect-ratio:1;box-shadow:inset 0 0 0 4px black}.scanner button:disabled{opacity:.55}

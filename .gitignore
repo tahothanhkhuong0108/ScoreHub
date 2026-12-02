@@ -1,0 +1,25 @@
+node_modules/
+dist/
+dist-server/
+storage/
+python-worker/
+AI/
+frontend/.vercel/
+frontend/backend/
+backend/backend/
+
+# Ignore raw data folders except the clean web test kit
+backend/data/*
+!backend/data/Mẫu import web/
+!backend/data/Mẫu import web/**
+
+# Keep backend/.env (local config only, no external secrets); ignore any local overrides
+.env
+.env.*
+!.env.example
+!backend/.env
+
+__pycache__/
+*.pyc
+test-results/
+playwright-report/

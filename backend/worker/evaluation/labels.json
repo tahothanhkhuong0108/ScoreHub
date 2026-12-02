@@ -1,0 +1,35 @@
+{
+  "description": "Small manually transcribed diagnostic sample. Null labels are ambiguous/crossed out and excluded. Row indices refer to the detected physical grid, not roster order.",
+  "pages": [
+    {"group":"BANGDIEM/form_1", "path":"data/BANGDIEM/form_1.1.jpg", "identifierColumn":0, "columns":[{"key":"c7","sourceColumn":7},{"key":"c8","sourceColumn":8},{"key":"c9","sourceColumn":9}], "rows":[
+      {"rowIndex":1,"externalId":"312023001","grades":{"c7":"8.5","c8":null,"c9":"6.3"}},
+      {"rowIndex":2,"externalId":"312023002","grades":{"c7":"5.6","c8":"0.4","c9":"9.2"}},
+      {"rowIndex":3,"externalId":"312023003","grades":{"c7":"9.6","c8":"8.2","c9":"9.9"}},
+      {"rowIndex":4,"externalId":"312023004","grades":{"c7":"2","c8":"5.7","c9":"6.2"}},
+      {"rowIndex":5,"externalId":"312023005","grades":{"c7":"5.2","c8":"3.9","c9":"6.8"}},
+      {"rowIndex":6,"externalId":"312023006","grades":{"c7":"7.2","c8":"0.4","c9":"0.5"}},
+      {"rowIndex":7,"externalId":"312023007","grades":{"c7":"7.6","c8":"8.6","c9":"1.4"}},
+      {"rowIndex":8,"externalId":"312023008","grades":{"c7":"7","c8":"5.4","c9":"1.5"}},
+      {"rowIndex":9,"externalId":"312023009","grades":{"c7":"0.8","c8":"3.2","c9":"3.2"}},
+      {"rowIndex":10,"externalId":"312023010","grades":{"c7":"4.6","c8":"3.8","c9":"4.7"}}
+    ]},
+    {"group":"DIEMMOI/page_1", "path":"data/DIEMMOI/ảnh scan 1.jpg", "identifierColumn":1, "columns":[{"key":"c3","sourceColumn":3},{"key":"c4","sourceColumn":4}], "rows":[
+      {"rowIndex":1,"externalId":"25CNTT001","grades":{"c3":"1","c4":"7"}},
+      {"rowIndex":2,"externalId":"25CNTT002","grades":{"c3":"1.88","c4":"8.9"}},
+      {"rowIndex":3,"externalId":"25CNTT003","grades":{"c3":"2.76","c4":"9.15"}},
+      {"rowIndex":4,"externalId":"25CNTT004","grades":{"c3":"3.64","c4":"9.23"}},
+      {"rowIndex":5,"externalId":"25CNTT005","grades":{"c3":"4.52","c4":"3.28"}},
+      {"rowIndex":6,"externalId":"25CNTT006","grades":{"c3":"5.4","c4":"4.85"}},
+      {"rowIndex":7,"externalId":"25CNTT007","grades":{"c3":"6.28","c4":"5.73"}},
+      {"rowIndex":8,"externalId":"25CNTT008","grades":{"c3":"7.16","c4":"6.61"}},
+      {"rowIndex":9,"externalId":"25CNTT009","grades":{"c3":"8.04","c4":"6.72"}},
+      {"rowIndex":10,"externalId":"25CNTT010","grades":{"c3":"8.92","c4":"7.86"}}
+    ]},
+    {"group":"THPT/page_6", "path":"data/Ảnh test THPT/ảnh test scan 6.jpg", "identifierColumn":1, "columns":[{"key":"c5","sourceColumn":5},{"key":"c6","sourceColumn":6},{"key":"c7","sourceColumn":7},{"key":"c8","sourceColumn":8},{"key":"c9","sourceColumn":9},{"key":"c10","sourceColumn":10},{"key":"c11","sourceColumn":11},{"key":"c12","sourceColumn":12},{"key":"c13","sourceColumn":13}], "rows":[
+      {"rowIndex":1,"externalId":"HS1001","grades":{"c5":"7.5","c6":"8.25","c7":"6.75","c8":"9","c9":"7.8","c10":"8.15","c11":"8.3","c12":"7.96","c13":"8.1"}},
+      {"rowIndex":2,"externalId":"HS1002","grades":{"c5":"6.8","c6":"7","c7":"7.5","c8":"8.25","c9":"6.9","c10":"7.4","c11":"7.65","c12":"7.36","c13":"7.5"}},
+      {"rowIndex":3,"externalId":"HS1003","grades":{"c5":"8.5","c6":"8.75","c7":null,"c8":"6.5","c9":"8.8","c10":"9.1","c11":"9.25","c12":"9.01","c13":"9.2"}},
+      {"rowIndex":4,"externalId":"HS1004","grades":{"c5":"5.5","c6":"6.25","c7":"7","c8":"7.75","c9":"5.8","c10":"6.15","c11":"6.4","c12":"6.23","c13":"6.4"}}
+    ]}
+  ]
+}

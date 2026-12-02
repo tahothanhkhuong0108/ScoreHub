@@ -1,0 +1,836 @@
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { saveDerived, storage } from "./files";
+import {
+  ClassModel,
+  JobModel,
+  PageModel,
+  StudentModel,
+  ScoreCellModel,
+  OcrRevisionModel,
+  ObservationModel,
+  type JobDoc,
+} from "./db";
+import { fold, normalizeGrade, normalizeIdentifier } from "./domain";
+import { reportColumnRole, type ReportScan } from "./report-data";
+import { worker } from "./worker-client";
+
+export async function processPhotoPage(
+  job: JobDoc,
+  pageId: string,
+  assetId: string,
+  filename: string,
+  pageIndex = 0,
+  totalPages = 1,
+) {
+  const cls = await ClassModel.findById(job.classId).orFail();
+  const structure = job.purpose === "structure";
+  const threshold = job.threshold ?? 0.9;
+  const inferProfile = () => {
+    if (structure || !cls.columns?.length) return undefined;
+    const roles = new Set(
+      cls.columns.map((c) => c.role || reportColumnRole(c.label)).filter(Boolean),
+    );
+    if (
+      cls.columns.length === 10 &&
+      (roles.has("score:average:year") ||
+        roles.has("score:reassessment") ||
+        (roles.has("score:average:1") && roles.has("score:average:2")))
+    )
+      return "schoolYear";
+    if (
+      cls.columns.length === 7 &&
+      roles.has("score:regular:1") &&
+      (roles.has("score:average") || roles.has("score:midterm"))
+    )
+      return "schoolTerm";
+    if (
+      cls.columns.length === 3 &&
+      (roles.has("score:component:1") || roles.has("score:exam"))
+    )
+      return "university";
+    if (
+      cls.columns.length === 2 &&
+      (roles.has("score:number:1") || roles.has("score:number:2"))
+    )
+      return "compact";
+    return undefined;
+  };
+  const hintProfile = inferProfile();
+  const scan: ReportScan & { rowCrops?: Record<string, string> } =
+    await worker.request(
+      {
+        command: "photo_ocr",
+        path: filename,
+        outputDir: path.join(storage, "derived", randomUUID()),
+        ...(hintProfile ? { profile: hintProfile } : {}),
+      },
+      120_000,
+    );
+  if (!scan.rows.length)
+    throw new Error("Chưa nhận diện được hàng. Hãy kiểm tra ảnh gốc.");
+  const basePct = Math.min(95, Math.round(((pageIndex + 0.25) / totalPages) * 100));
+  await JobModel.updateOne(
+    { _id: job.id },
+    {
+      $set: {
+        progressPercent: basePct,
+        message: `Đang đối chiếu ${scan.rows.length} hàng trên ảnh…`,
+      },
+    },
+  );
+  const idIndex = scan.columns.findIndex((c) => c.role === "studentId");
+  const nameIndices = scan.columns
+    .map((c, idx) => (c.role === "studentName" ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const nameIndex = nameIndices[0] ?? -1;
+  const rowFullName = (row: (typeof scan.rows)[number]) =>
+    nameIndices
+      .map((idx) => (row[idx]?.raw ?? "").trim())
+      .filter(Boolean)
+      .join(" ")
+      .normalize("NFC");
+  const rowNameConfidence = (row: (typeof scan.rows)[number]) => {
+    const confs = nameIndices
+      .map((idx) => row[idx]?.confidence)
+      .filter((c): c is number => typeof c === "number");
+    return confs.length ? Math.min(...confs) : 0;
+  };
+  const names = scan.rows.map((row) => rowFullName(row));
+  const ids = scan.rows.map((row) =>
+    normalizeIdentifier(row[idIndex]?.raw ?? ""),
+  );
+  const page = await PageModel.findById(pageId).orFail();
+  const rowMap = JSON.parse(page.rowMappingJson || "{}");
+  const norm = (s: string) => fold(s).replace(/[^a-z0-9]/g, "");
+  const scoreColIndices = scan.columns
+    .map((c, idx) => (c.role.startsWith("score:") ? idx : -1))
+    .filter((idx) => idx >= 0);
+  const columns = scan.columns.map((c, i) => {
+    if (!c.role.startsWith("score:")) return;
+    const linked = page.photoColumns?.[i];
+    if (linked?.role === c.role && linked.key)
+      return cls.columns.find((x) => x.key === linked.key);
+    const uniqueRole =
+      scan.columns.filter((x) => x.role === c.role).length === 1;
+    if (uniqueRole) {
+      const matches = cls.columns.filter(
+        (x) => (x.role || reportColumnRole(x.label)) === c.role,
+      );
+      if (matches.length === 1) return matches[0];
+      // Allow single-term "ĐTB mhk" (score:average) to align with "ĐTB mhkI" (score:average:1) on the unified THPT form
+      if (c.role === "score:average") {
+        const hk1 = cls.columns.filter(
+          (x) => (x.role || reportColumnRole(x.label)) === "score:average:1",
+        );
+        if (hk1.length === 1) return hk1[0];
+      }
+    }
+    const labelMatches = cls.columns.filter(
+      (x) => norm(x.label) === norm(c.label),
+    );
+    if (labelMatches.length === 1) return labelMatches[0];
+    if (!structure) return;
+    const baseKey = c.role.replace(/:/g, "_");
+    if (cls.columns.some((x) => x.key === baseKey)) return;
+    const column = {
+      key: baseKey,
+      role: c.role,
+      label: c.label,
+      sourceColumn: i + 1,
+    };
+    cls.columns.push(column);
+    return column;
+  });
+  await PageModel.updateOne(
+    { _id: pageId },
+    {
+      $set: {
+        photoColumns: scan.columns.map((c, i) => ({
+          ...c,
+          key: columns[i]?.key,
+        })),
+      },
+    },
+  );
+  if (!structure) {
+    const matchedCols = scoreColIndices.map((idx) => columns[idx]).filter(Boolean);
+    const matchedKeys = new Set(matchedCols.map((c) => c!.key));
+    let exactMatch =
+      cls.columns.length > 0 &&
+      scoreColIndices.length > 0 &&
+      matchedCols.length === scoreColIndices.length &&
+      matchedKeys.size === scoreColIndices.length;
+    const unmatchedExcelColsWithData: string[] = [];
+    if (matchedKeys.size < cls.columns.length) {
+      const missingCols = cls.columns.filter((c) => !matchedKeys.has(c.key));
+      for (const mc of missingCols) {
+        const hasVal = await ScoreCellModel.exists({
+          classId: cls._id,
+          columnKey: mc.key,
+          $or: [
+            { expectedValue: { $nin: [null, ""] } },
+            { finalGrade: { $nin: [null, ""] } },
+          ],
+        });
+        if (hasVal) unmatchedExcelColsWithData.push(mc.label);
+      }
+      if (unmatchedExcelColsWithData.length) exactMatch = false;
+    }
+    if (!exactMatch) {
+      const extraOnPhoto = scoreColIndices
+        .filter((idx) => !columns[idx])
+        .map((idx) => scan.columns[idx].label);
+      const missingOnPhoto = unmatchedExcelColsWithData.length
+        ? unmatchedExcelColsWithData
+        : cls.columns
+          .filter((c) => !matchedKeys.has(c.key))
+          .map((c) => c.label);
+      const parts: string[] = [];
+      if (extraOnPhoto.length) {
+        parts.push(
+          `Thiếu trên bảng điện tử (đã tạo gợi ý thêm cột bên dưới): ${extraOnPhoto.join(", ")}`,
+        );
+      }
+      if (missingOnPhoto.length) {
+        parts.push(
+          `Không khớp / không thấy trên ảnh: ${missingOnPhoto.join(", ")}`,
+        );
+      }
+      if (!parts.length) {
+        const detectedLabels =
+          scoreColIndices.map((idx) => scan.columns[idx].label).join(", ") ||
+          "không nhận diện được cột điểm";
+        const expectedLabels = cls.columns.map((c) => c.label).join(", ");
+        parts.push(
+          `Ảnh (${detectedLabels}) không khớp bảng điện tử (${expectedLabels})`,
+        );
+      }
+      throw new Error(`Lệch cột điểm — ${parts.join(" | ")}.`);
+    }
+  }
+  if (structure) {
+    if (idIndex < 0 && !scan.columns.some((c) => c.role === "ordinal")) {
+      throw new Error(
+        "Ảnh bảng điểm thiếu cột bắt buộc STT hoặc MSSV / Mã học sinh.",
+      );
+    }
+    if (!cls.excelColumns?.length && scan.columns.length) {
+      cls.excelColumns = scan.columns.map((c, idx) => ({
+        key: columns[idx]?.key || `p${idx + 1}`,
+        label: c.label,
+        kind:
+          c.role === "ordinal"
+            ? "stt"
+            : c.role === "studentId"
+              ? "id"
+              : c.role.startsWith("score:")
+                ? "score"
+                : "meta",
+        sourceColumn: idx + 1,
+      }));
+    }
+    cls.columnsJson = JSON.stringify(cls.columns);
+    await cls.save();
+  }
+  const counts = { written: 0, skipped: 0, review: 0 };
+  await ObservationModel.deleteMany({ pageId });
+  const roster = !structure
+    ? await StudentModel.find({ classId: cls._id }).sort({ ordinal: 1 }).lean()
+    : [];
+  const normName = (s: string) =>
+    fold(s)
+      .replace(/[^a-z0-9 ]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const sttIndex = scan.columns.findIndex((c) => c.role === "ordinal");
+  const matchedRoster: Array<(typeof roster)[number] | null> = new Array(
+    scan.rows.length,
+  ).fill(null);
+  if (!structure && roster.length) {
+    const byExternalId = new Map<string, number>();
+    const byName = new Map<string, number[]>();
+    for (const [idx, s] of roster.entries()) {
+      byExternalId.set(normalizeIdentifier(s.externalId), idx);
+      const full = normName(
+        s.name ||
+        [s.extraFields?.["Họ và tên lót"], s.extraFields?.["Tên"]]
+          .filter(Boolean)
+          .join(" "),
+      );
+      if (full.length >= 4) {
+        const list = byName.get(full) ?? [];
+        list.push(idx);
+        byName.set(full, list);
+      }
+    }
+    const usedStudentIdx = new Set<number>();
+    const anchors: Array<{ rowIdx: number; studentIdx: number }> = [];
+    const assign = (rowIdx: number, studentIdx: number) => {
+      if (
+        studentIdx < 0 ||
+        studentIdx >= roster.length ||
+        usedStudentIdx.has(studentIdx) ||
+        matchedRoster[rowIdx]
+      )
+        return false;
+      matchedRoster[rowIdx] = roster[studentIdx];
+      usedStudentIdx.add(studentIdx);
+      anchors.push({ rowIdx, studentIdx });
+      return true;
+    };
+
+    // Pass 1: exact manual map, unique ID, unique Name, or exact STT
+    for (const [i, row] of scan.rows.entries()) {
+      const pos = String(scan.rowPositions?.[i] ?? i);
+      const mapped = rowMap[pos];
+      if (mapped) {
+        const idx = byExternalId.get(normalizeIdentifier(mapped));
+        if (idx !== undefined && assign(i, idx)) continue;
+      }
+      const id = ids[i];
+      if (id && ids.indexOf(id) === ids.lastIndexOf(id)) {
+        const idx = byExternalId.get(id);
+        if (idx !== undefined && assign(i, idx)) continue;
+      }
+      const n = nameIndex >= 0 ? normName(row[nameIndex]?.raw ?? "") : "";
+      if (n.length >= 4) {
+        const hits = byName.get(n);
+        if (hits && hits.length === 1 && assign(i, hits[0])) continue;
+      }
+    }
+
+    // Pass 2: interpolate & extrapolate sequentially from anchors (handles garbled OCR IDs)
+    anchors.sort((a, b) => a.rowIdx - b.rowIdx);
+    if (anchors.length > 0) {
+      for (let k = 0; k < anchors.length - 1; k++) {
+        const a1 = anchors[k],
+          a2 = anchors[k + 1];
+        if (a2.rowIdx - a1.rowIdx === a2.studentIdx - a1.studentIdx) {
+          for (let r = a1.rowIdx + 1; r < a2.rowIdx; r++) {
+            assign(r, a1.studentIdx + (r - a1.rowIdx));
+          }
+        }
+      }
+      for (let i = 0; i < scan.rows.length; i++) {
+        if (matchedRoster[i]) continue;
+        let nearest = anchors[0];
+        let bestDist = Math.abs(i - nearest.rowIdx);
+        for (const a of anchors) {
+          const d = Math.abs(i - a.rowIdx);
+          if (d < bestDist) {
+            bestDist = d;
+            nearest = a;
+          }
+        }
+        assign(i, nearest.studentIdx + (i - nearest.rowIdx));
+      }
+    } else if (sttIndex >= 0) {
+      const sttOffsets: number[] = [];
+      for (const [i, row] of scan.rows.entries()) {
+        const rawStt = String(row[sttIndex]?.raw ?? "").trim();
+        if (/^\d+$/.test(rawStt)) {
+          const sNum = Number(rawStt);
+          if (sNum >= 1 && sNum <= roster.length) sttOffsets.push(sNum - 1 - i);
+        }
+      }
+      if (sttOffsets.length >= 2) {
+        sttOffsets.sort((a, b) => a - b);
+        const offset = sttOffsets[Math.floor(sttOffsets.length / 2)];
+        for (let i = 0; i < scan.rows.length; i++) assign(i, i + offset);
+      }
+    }
+
+    // Pass 3: if still unanchored on a single-page or first-page upload, match row-for-row
+    if (
+      anchors.length === 0 &&
+      matchedRoster.every((x) => !x) &&
+      (totalPages === 1 || pageIndex === 0) &&
+      scan.rows.length <= roster.length
+    ) {
+      for (let i = 0; i < scan.rows.length; i++) assign(i, i);
+    }
+  }
+  for (const [i, row] of scan.rows.entries()) {
+    const mapped = rowMap[String(scan.rowPositions?.[i] ?? i)];
+    let externalId = mapped || ids[i];
+    if (
+      !externalId &&
+      names[i] &&
+      rowNameConfidence(row) >= threshold &&
+      names.indexOf(names[i]) === names.lastIndexOf(names[i])
+    ) {
+      const matches = await StudentModel.find({
+        classId: cls._id,
+        name: names[i],
+      }).limit(2);
+      if (matches.length === 1) externalId = matches[0].externalId;
+      else if (structure && !matches.length)
+        externalId =
+          "HS-" + pageId.split(":").slice(-2).join("-") + "-" + (i + 1);
+    }
+    const rowCrop = scan.rowCrops?.[String(i)];
+    const rowCropAssetId = rowCrop
+      ? (await saveDerived(job.ownerId, rowCrop)).id
+      : null;
+    const rowBirthIdx = scan.columns.findIndex((c) => c.role === "birthDate");
+    const rowHomeIdx = scan.columns.findIndex((c) => c.role === "homeroom");
+    const rowSheetIdx = scan.columns.findIndex((c) => c.role === "sheetCount");
+    const mapScanColToExcelLabel = (scanCol: { role: string; label: string }) => {
+      const targetCol = (cls.excelColumns ?? []).find(
+        (ec) =>
+          norm(ec.label) === norm(scanCol.label) ||
+          (scanCol.role === "name" && /ho.*ten/.test(fold(ec.label)) && !/lot/.test(fold(ec.label))) ||
+          (scanCol.role === "lastName" && /ho.*lot/.test(fold(ec.label))) ||
+          (scanCol.role === "firstName" && /^ten$/.test(fold(ec.label))) ||
+          (scanCol.role === "birthDate" && /ngay.*sinh/.test(fold(ec.label))) ||
+          (scanCol.role === "homeroom" && /lop/.test(fold(ec.label))) ||
+          (scanCol.role === "sheetCount" && /so.*to/.test(fold(ec.label))) ||
+          (scanCol.role === "note" && /ghi.*chu|nhan.*xet/.test(fold(ec.label))) ||
+          (scanCol.role === "stt" && ec.kind === "stt"),
+      );
+      return targetCol?.label || scanCol.label;
+    };
+    const readExtraFromRow = () => {
+      const out: Record<string, string | number | null> = {};
+      for (const [colIdx, scanCol] of scan.columns.entries()) {
+        if (scanCol.role.startsWith("score:") || scanCol.role === "studentId") continue;
+        const txt = String(row[colIdx]?.raw ?? "").trim();
+        if (txt) {
+          const key = mapScanColToExcelLabel(scanCol);
+          out[key] = txt;
+          if (key !== scanCol.label) out[scanCol.label] = txt;
+        }
+      }
+      const fullName = rowFullName(row);
+      if (fullName) {
+        const nameCol = (cls.excelColumns ?? []).find(
+          (ec) => ec.kind === "meta" && /ho.*ten/.test(fold(ec.label)) && !/lot/.test(fold(ec.label)),
+        );
+        if (nameCol && !out[nameCol.label]) out[nameCol.label] = fullName;
+      }
+      return out;
+    };
+    const rowSttRaw = sttIndex >= 0 ? String(row[sttIndex]?.raw ?? "").trim() : "";
+    const rowSttNum = /^\d+$/.test(rowSttRaw) ? Number(rowSttRaw) : null;
+    const rowBirthVal = rowBirthIdx >= 0 ? String(row[rowBirthIdx]?.raw ?? "").trim() : "";
+    const rowHomeVal = rowHomeIdx >= 0 ? String(row[rowHomeIdx]?.raw ?? "").trim() : "";
+    const rowSheetRaw = rowSheetIdx >= 0 ? String(row[rowSheetIdx]?.raw ?? "").trim() : "";
+    const rowSheetNum = /^\d+$/.test(rowSheetRaw) ? Number(rowSheetRaw) : null;
+    const observation = async (reason: string) => {
+      await ObservationModel.updateOne(
+        { _id: pageId + ":" + i },
+        {
+          $set: {
+            pageId,
+            payloadJson: JSON.stringify({
+              externalId,
+              name: rowFullName(row),
+              birthDate: rowBirthVal,
+              homeroom: rowHomeVal,
+              sheetCount: rowSheetNum,
+              stt: rowSttNum,
+              extraFields: readExtraFromRow(),
+              rowCropAssetId,
+              rowIndex: scan.rowPositions?.[i] ?? i,
+              reason,
+              identifierConfidence: row[idIndex]?.confidence ?? 0,
+              cells: structure
+                ? []
+                : row.flatMap((c, j) =>
+                  columns[j]
+                    ? [
+                      {
+                        columnKey: columns[j]!.key,
+                        rawText: c.raw,
+                        value: structure ? null : normalizeGrade(c.raw),
+                        confidence: c.confidence,
+                        bbox: {
+                          polygon: c.polygon,
+                          x: Math.min(...c.polygon.map((p) => p[0])),
+                          y: Math.min(...c.polygon.map((p) => p[1])),
+                          width:
+                            Math.max(...c.polygon.map((p) => p[0])) -
+                            Math.min(...c.polygon.map((p) => p[0])),
+                          height:
+                            Math.max(...c.polygon.map((p) => p[1])) -
+                            Math.min(...c.polygon.map((p) => p[1])),
+                        },
+                      },
+                    ]
+                    : [],
+                ),
+            }),
+          },
+        },
+        { upsert: true },
+      );
+      counts.review++;
+    };
+    const preMatched = !structure ? matchedRoster[i] : null;
+    if (
+      !preMatched &&
+      (!externalId ||
+        (!mapped &&
+          ids[i] &&
+          (row[idIndex].confidence < threshold ||
+            ids.indexOf(externalId) !== ids.lastIndexOf(externalId))))
+    ) {
+      const hasAnyScore = row.some(
+        (c, j) => Boolean(columns[j]) && normalizeGrade(c.raw) !== null,
+      );
+      if (!externalId && !rowFullName(row) && !rowBirthVal && !hasAnyScore) {
+        continue;
+      }
+      await observation("Cần xác nhận mã học sinh trên ảnh.");
+      continue;
+    }
+    const filter = { classId: cls._id, externalId };
+    const student = structure
+      ? await StudentModel.findOneAndUpdate(
+        filter,
+        {
+          $setOnInsert: {
+            ...filter,
+            ordinal:
+              (await StudentModel.countDocuments({ classId: cls._id })) + 1,
+            name: rowFullName(row),
+            birthDate: rowBirthVal,
+            homeroom: rowHomeVal,
+            sheetCount: rowSheetNum,
+            extraFields: readExtraFromRow(),
+          },
+        },
+        { upsert: true, new: true },
+      )
+      : preMatched;
+    if (!student) {
+      await observation("Không tìm thấy mã trong lớp");
+      continue;
+    }
+    if (structure) continue;
+    // Entry mode: fill any blank metadata/text fields from the photo too (without overwriting existing values).
+    if (job.purpose === "entry") {
+      const fillSet: Record<string, unknown> = {};
+      const fullName = rowFullName(row);
+      if (!student.name && fullName) fillSet.name = fullName;
+      if (rowBirthIdx >= 0 && !student.birthDate) {
+        const b = String(row[rowBirthIdx]?.raw ?? "").trim();
+        if (b) fillSet.birthDate = b;
+      }
+      if (rowHomeIdx >= 0 && !student.homeroom) {
+        const h = String(row[rowHomeIdx]?.raw ?? "").trim();
+        if (h) fillSet.homeroom = h;
+      }
+      if (rowSheetIdx >= 0 && (student.sheetCount === null || student.sheetCount === undefined)) {
+        const sc = String(row[rowSheetIdx]?.raw ?? "").trim();
+        if (/^\d+$/.test(sc)) fillSet.sheetCount = Number(sc);
+      }
+      const existingExtra = { ...(student.extraFields ?? {}) };
+      let extraChanged = false;
+      for (const [colIdx, scanCol] of scan.columns.entries()) {
+        if (scanCol.role.startsWith("score:") || scanCol.role === "studentId") continue;
+        const txt = String(row[colIdx]?.raw ?? "").trim();
+        if (!txt) continue;
+        const key = mapScanColToExcelLabel(scanCol);
+        if (!existingExtra[key]) {
+          existingExtra[key] = txt;
+          extraChanged = true;
+        }
+      }
+      if (extraChanged) fillSet.extraFields = existingExtra;
+      if (Object.keys(fillSet).length) {
+        await StudentModel.updateOne({ _id: student._id }, { $set: fillSet });
+        Object.assign(student, fillSet);
+      }
+    }
+    const ocrMeta: Record<
+      string,
+      { raw: string; status: "matched" | "mismatched" | "review" }
+    > = {};
+    const normDate = (s: string) => {
+      const t = s.trim();
+      const iso = t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+      if (iso) return `${iso[3].padStart(2, "0")}${iso[2].padStart(2, "0")}${iso[1]}`;
+      const dmy = t.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/);
+      if (dmy) {
+        const yr = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+        return `${dmy[1].padStart(2, "0")}${dmy[2].padStart(2, "0")}${yr}`;
+      }
+      return fold(t).replace(/[^a-z0-9]/g, "");
+    };
+    if (sttIndex >= 0 && row[sttIndex]) {
+      const rawStt = String(row[sttIndex].raw ?? "").trim();
+      const readNum = rawStt.replace(/\D/g, "");
+      const expectedNum = String(student.ordinal);
+      ocrMeta.stt = {
+        raw: rawStt,
+        status:
+          readNum === expectedNum
+            ? row[sttIndex].confidence >= threshold
+              ? "matched"
+              : "review"
+            : rawStt
+              ? "mismatched"
+              : "review",
+      };
+    }
+    if (idIndex >= 0 && row[idIndex]) {
+      const readId = normalizeIdentifier(row[idIndex].raw);
+      const expectedId = normalizeIdentifier(student.externalId);
+      ocrMeta.id = {
+        raw: row[idIndex].raw || readId,
+        status:
+          readId === expectedId
+            ? row[idIndex].confidence >= threshold
+              ? "matched"
+              : "review"
+            : readId
+              ? "mismatched"
+              : "review",
+      };
+    }
+    if (nameIndices.length > 0) {
+      const rawFullName = rowFullName(row);
+      const readName = normName(rawFullName);
+      const expectedName = normName(
+        student.name ||
+        [
+          student.extraFields?.["Họ và tên lót"] ?? student.extraFields?.["Họ lót"],
+          student.extraFields?.["Tên"],
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+      if (expectedName) {
+        const match =
+          readName === expectedName ||
+          (readName.length >= 4 && expectedName.includes(readName)) ||
+          (expectedName.length >= 4 && readName.includes(expectedName));
+        ocrMeta.name = {
+          raw: rawFullName,
+          status: match
+            ? rowNameConfidence(row) >= threshold
+              ? "matched"
+              : "review"
+            : readName
+              ? "mismatched"
+              : "review",
+        };
+      }
+      const lastIdx = scan.columns.findIndex((c) => c.role === "lastName");
+      const firstIdx = scan.columns.findIndex((c) => c.role === "firstName");
+      const splitParts = String(student.name ?? "").trim().split(/\s+/).filter(Boolean);
+      const fallbackLast = splitParts.length > 1 ? splitParts.slice(0, -1).join(" ") : "";
+      const fallbackFirst = splitParts.length ? splitParts[splitParts.length - 1] : "";
+      if (lastIdx >= 0 && row[lastIdx]) {
+        const rawLast = String(row[lastIdx].raw ?? "").trim();
+        const expLast = String(
+          student.extraFields?.["Họ và tên lót"] ??
+            student.extraFields?.["Họ lót"] ??
+            fallbackLast,
+        ).trim();
+        if (expLast || rawLast) {
+          const rN = normName(rawLast);
+          const eN = normName(expLast);
+          const mLast = Boolean(rN && eN && (rN === eN || (rN.length >= 3 && eN.includes(rN)) || (eN.length >= 3 && rN.includes(eN))));
+          ocrMeta.lastName = {
+            raw: rawLast,
+            status: mLast
+              ? row[lastIdx].confidence >= threshold
+                ? "matched"
+                : "review"
+              : rawLast
+                ? "mismatched"
+                : "review",
+          };
+        }
+      }
+      if (firstIdx >= 0 && row[firstIdx]) {
+        const rawFirst = String(row[firstIdx].raw ?? "").trim();
+        const expFirst = String(
+          student.extraFields?.["Tên"] ?? fallbackFirst,
+        ).trim();
+        if (expFirst || rawFirst) {
+          const rN = normName(rawFirst);
+          const eN = normName(expFirst);
+          const mFirst = Boolean(rN && eN && rN === eN);
+          ocrMeta.firstName = {
+            raw: rawFirst,
+            status: mFirst
+              ? row[firstIdx].confidence >= threshold
+                ? "matched"
+                : "review"
+              : rawFirst
+                ? "mismatched"
+                : "review",
+          };
+        }
+      }
+    }
+    for (const [colIdx, scanCol] of scan.columns.entries()) {
+      if (
+        !["birthDate", "homeroom", "sheetCount", "note"].includes(scanCol.role) ||
+        !row[colIdx]
+      )
+        continue;
+      const rawText = String(row[colIdx].raw ?? "").trim();
+      const expectedText =
+        scanCol.role === "birthDate"
+          ? String(student.birthDate ?? "").trim()
+          : scanCol.role === "homeroom"
+            ? String(student.homeroom ?? "").trim()
+            : scanCol.role === "sheetCount"
+              ? student.sheetCount !== null && student.sheetCount !== undefined
+                ? String(student.sheetCount)
+                : ""
+              : String(
+                student.extraFields?.[scanCol.label] ??
+                student.extraFields?.["Ghi chú"] ??
+                "",
+              ).trim();
+      if (!expectedText && !rawText) continue;
+      const normText = (s: string) => fold(s).replace(/[^a-z0-9]/g, "");
+      const isMatch =
+        scanCol.role === "birthDate"
+          ? normDate(rawText) === normDate(expectedText)
+          : normText(rawText) === normText(expectedText);
+      ocrMeta[scanCol.role] = {
+        raw: rawText,
+        status: isMatch
+          ? row[colIdx].confidence >= threshold
+            ? "matched"
+            : "review"
+          : rawText
+            ? "mismatched"
+            : "review",
+      };
+    }
+    if (Object.keys(ocrMeta).length) {
+      await StudentModel.updateOne(
+        { _id: student._id },
+        { $set: { ocrMeta } },
+      );
+    }
+    for (const [j, read] of row.entries()) {
+      if (!scan.columns[j].role.startsWith("score:")) continue;
+      const column = columns[j];
+      if (!column) {
+        counts.review++;
+        continue;
+      }
+      const cell = await ScoreCellModel.findOne({
+        studentId: student._id,
+        columnKey: column.key,
+      });
+      if (!cell) {
+        counts.review++;
+        continue;
+      }
+      const value = normalizeGrade(read.raw);
+      const confident = value !== null && read.confidence >= threshold;
+      const currentVal = cell.finalGrade ?? cell.expectedValue;
+      const equal = confident && value === currentVal;
+      if (job.purpose === "entry" && read.blank) {
+        counts.skipped++;
+        continue;
+      }
+      const xs = read.polygon.map((p) => p[0]),
+        ys = read.polygon.map((p) => p[1]);
+      await OcrRevisionModel.updateOne(
+        { _id: job.id + ":" + pageId + ":" + cell._id },
+        {
+          $setOnInsert: {
+            cellId: cell._id,
+            pageId,
+            assetId,
+            rowCropAssetId,
+            jobId: job.id,
+            purpose: job.purpose,
+            rawText: read.raw,
+            value,
+            confidence: read.confidence,
+            bboxJson: JSON.stringify({
+              x: Math.min(...xs),
+              y: Math.min(...ys),
+              width: Math.max(...xs) - Math.min(...xs),
+              height: Math.max(...ys) - Math.min(...ys),
+              polygon: read.polygon,
+            }),
+          },
+        },
+        { upsert: true },
+      );
+      if (job.purpose === "entry" && equal) {
+        counts.skipped++;
+        continue;
+      }
+      if (job.purpose === "entry" && confident) {
+        const update = await ScoreCellModel.updateOne(
+          { _id: cell._id, expectedValue: null, finalGrade: null },
+          { $set: { expectedValue: value, pendingVerification: true } },
+        );
+        if (update.modifiedCount) {
+          counts.written++;
+          continue;
+        }
+        // Existing non-blank cell differs from newly scanned score: flag for review/suggestion without overwriting
+        if (currentVal !== null && value !== currentVal) {
+          await ScoreCellModel.updateOne(
+            { _id: cell._id },
+            { $set: { pendingVerification: true } },
+          );
+        }
+      }
+      if (job.purpose === "compare" && equal) {
+        await ScoreCellModel.updateOne(
+          {
+            _id: cell._id,
+            expectedValue: cell.expectedValue,
+            finalGrade: cell.finalGrade,
+          },
+          { $set: { pendingVerification: false } },
+        );
+        counts.skipped++;
+      } else counts.review++;
+    }
+    if ((i + 1) % 4 === 0 || i + 1 === scan.rows.length) {
+      const pct = Math.min(
+        99,
+        Math.round(
+          ((pageIndex + 0.25 + 0.75 * ((i + 1) / scan.rows.length)) /
+            totalPages) *
+          100,
+        ),
+      );
+      await JobModel.updateOne(
+        { _id: job.id },
+        {
+          $set: {
+            progressPercent: pct,
+            message: `Đang đọc ${i + 1}/${scan.rows.length} hàng (${pct}%)…`,
+          },
+        },
+      );
+    }
+  }
+  if (structure) {
+    for (const student of await StudentModel.find({ classId: cls._id }).select(
+      "_id",
+    )) {
+      if (cls.columns.length)
+        await ScoreCellModel.bulkWrite(
+          cls.columns.map((c) => ({
+            updateOne: {
+              filter: { studentId: student._id, columnKey: c.key },
+              update: {
+                $setOnInsert: { classId: cls._id, columnRole: c.role },
+              },
+              upsert: true,
+            },
+          })),
+        );
+    }
+  }
+  return counts;
+}

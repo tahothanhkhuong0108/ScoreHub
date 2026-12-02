@@ -1,0 +1,29 @@
+{
+  "name": "scorehub",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "start": "npm run dev",
+    "dev": "concurrently -k -n api,web -c green,cyan \"npm start --workspace backend\" \"npm start --workspace frontend\"",
+    "setup": "npm run setup --workspace backend",
+    "db:export": "npm run db:export --workspace backend",
+    "db:restore": "npm run db:restore --workspace backend",
+    "seed": "npm run seed --workspace backend",
+    "build": "npm run build --workspace frontend && npm run build --workspace backend",
+    "test": "npm test --workspace backend",
+    "test:e2e": "npm run test:e2e --workspace backend",
+    "test:ocr": "npm run test:ocr --workspace backend",
+    "ocr:setup": "npm run ocr:setup --workspace backend",
+    "ocr:models": "npm run ocr:models --workspace backend",
+    "benchmark": "npm run benchmark --workspace backend"
+  },
+  "devDependencies": {
+    "concurrently": "9.1.2",
+    "prettier": "^3.6.2"
+  }
+}

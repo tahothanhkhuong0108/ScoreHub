@@ -1,0 +1,349 @@
+.grade-analysis {
+  margin-bottom: 24px;
+}
+
+.grade-analysis .panel-heading {
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid #f1f2f4;
+}
+
+.grade-class-select {
+  min-width: 210px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 8px 28px 8px 12px;
+  border-radius: 5px;
+  background-color: #fafbfc;
+}
+
+.grade-empty {
+  padding: 28px 24px;
+  color: #7c7e85;
+  font-size: 13px;
+}
+
+.analysis-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(270px, 1fr);
+  gap: 20px;
+  padding: 18px 24px 22px;
+  align-items: stretch;
+}
+
+.analysis-chart {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.grade-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.grade-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.grade-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  padding: 6px 11px;
+  background: color-mix(in srgb, currentColor 7%, white);
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  transition:
+    border-color 0.15s,
+    background 0.15s,
+    box-shadow 0.15s;
+}
+
+.grade-legend button:hover {
+  background: color-mix(in srgb, currentColor 11%, white);
+}
+
+.grade-legend button[aria-pressed="true"] {
+  border-color: currentColor;
+  background: color-mix(in srgb, currentColor 12%, white);
+  box-shadow: 0 1px 4px color-mix(in srgb, currentColor 15%, transparent);
+}
+
+.legend-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.legend-count {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #ffffffc7;
+  font-variant-numeric: tabular-nums;
+}
+
+.grade-column {
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 550;
+  color: #6b7280;
+  white-space: nowrap;
+}
+
+.grade-column select {
+  min-width: 0;
+  padding: 7px 26px 7px 10px;
+  font-size: 12px;
+  font-weight: 550;
+  color: #202124;
+  border-radius: 5px;
+}
+
+.grade-plot {
+  overflow-x: auto;
+  margin-top: 12px;
+  padding-bottom: 4px;
+}
+
+.grade-plot svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.grade-plot .axis-tick {
+  font-size: 11px;
+  fill: #8d93a0;
+  font-variant-numeric: tabular-nums;
+}
+
+.grade-plot .x-label {
+  font-size: 11px;
+  fill: #646a74;
+  cursor: pointer;
+}
+
+.grade-plot .x-label.active {
+  fill: #1b1f24;
+  font-weight: 650;
+}
+
+.grade-plot .point-label {
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.grade-roster {
+  border: 1px solid #e4ebe7;
+  border-radius: 6px;
+  background: #f7faf8;
+  min-width: 0;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+}
+
+.grade-roster-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.grade-roster-header h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+  color: #1f2428;
+}
+
+.grade-roster-header p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #65706b;
+}
+
+.roster-band-pill {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 3px 9px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.grade-roster-list {
+  display: grid;
+  gap: 8px;
+  max-height: 318px;
+  overflow-y: auto;
+  margin-top: 10px;
+  padding-right: 2px;
+}
+
+.roster-empty {
+  font-size: 12px;
+  color: #7c8480;
+  padding: 18px 8px;
+  text-align: center;
+}
+
+.roster-card {
+  display: grid;
+  gap: 5px;
+  padding: 10px 12px;
+  border: 1px solid #e6ece8;
+  border-radius: 5px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+
+.roster-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.roster-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1f2428;
+}
+
+.roster-score {
+  font-size: 11px;
+  font-weight: 650;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.roster-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 11px;
+  color: #78808a;
+}
+
+.roster-contacts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 2px;
+}
+
+.roster-contacts a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: #087b63;
+}
+
+.roster-contacts a:hover {
+  text-decoration: underline;
+}
+
+.roster-edit-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  justify-self: start;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font-size: 11px;
+  font-weight: 550;
+  color: #5b6670;
+}
+
+.roster-edit-trigger:hover {
+  color: #087b63;
+}
+
+.roster-edit-form {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6ece8;
+  display: grid;
+  gap: 8px;
+}
+
+.roster-edit-form label {
+  gap: 4px;
+  font-size: 11px;
+  margin: 0;
+}
+
+.roster-edit-form input {
+  padding: 6px 9px;
+  font-size: 12px;
+}
+
+.roster-edit-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .analysis-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+
+  .grade-analysis .panel-heading {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .grade-toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .grade-column {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .grade-column select {
+    flex: 1;
+  }
+
+  .analysis-columns {
+    padding: 14px 16px 18px;
+    gap: 16px;
+  }
+
+  .grade-roster {
+    padding: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .grade-legend button {
+    padding: 5px 9px;
+    font-size: 11px;
+  }
+}

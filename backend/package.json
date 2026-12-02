@@ -1,0 +1,40 @@
+{
+  "name": "@scorehub/backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "tsx watch src/index.ts",
+    "setup": "node scripts/setup.mjs",
+    "db:export": "node scripts/export-db.mjs",
+    "db:restore": "node scripts/restore-db.mjs",
+    "seed": "tsx src/seed-electronic.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && node scripts/build-server.mjs",
+    "test": "node scripts/test.mjs",
+    "test:ocr": "node scripts/python.mjs -m unittest discover -s tests -p test_*.py",
+    "test:e2e": "playwright test",
+    "ocr:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-ocr.ps1",
+    "ocr:models": "node scripts/python.mjs worker/worker.py --download-models",
+    "benchmark": "node scripts/python.mjs worker/benchmark.py"
+  },
+  "dependencies": {
+    "decimal.js": "10.6.0",
+    "dotenv": "16.6.1",
+    "exceljs": "4.4.0",
+    "express": "4.21.2",
+    "mongoose": "^8.15.1",
+    "multer": "2.0.2",
+    "zod": "3.25.67"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "@types/express": "4.17.21",
+    "@types/multer": "1.4.12",
+    "@types/node": "22.15.30",
+    "esbuild": "^0.25.5",
+    "tsx": "4.20.3",
+    "typescript": "5.8.3"
+  }
+}
