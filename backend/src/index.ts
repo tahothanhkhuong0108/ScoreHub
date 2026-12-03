@@ -3293,6 +3293,16 @@ app.patch(
   }),
 );
 
+app.get(
+  "/api/settings/smtp-password",
+  route(async (req, res) => {
+    const raw = req.user.smtpAppPassword
+      ? decryptSecret(req.user.smtpAppPassword)
+      : "";
+    res.json({ smtpAppPassword: raw });
+  }),
+);
+
 app.post(
   "/api/settings/smtp-test",
   route(async (req, res) => {

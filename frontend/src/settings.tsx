@@ -5,6 +5,8 @@ import {
   CheckCircle2,
   Cpu,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   LoaderCircle,
   LockKeyhole,
@@ -30,6 +32,8 @@ export function SettingsPage() {
     [key, setKey] = useState(""),
     [smtpEmail, setSmtpEmail] = useState(user.smtpEmail || ""),
     [smtpAppPassword, setSmtpAppPassword] = useState(""),
+    [showSmtpPass, setShowSmtpPass] = useState(false),
+    [loadingSmtpPass, setLoadingSmtpPass] = useState(false),
     [smtpSenderName, setSmtpSenderName] = useState(
       user.smtpSenderName || user.name || "",
     ),
@@ -344,11 +348,11 @@ export function SettingsPage() {
                     Bật <strong>Xác minh 2 bước (2-Step Verification)</strong>{" "}
                     tại{" "}
                     <a
-                      href="https://myaccount.google.com/security"
+                      href="https://myaccount.google.com/signinoptions/two-step-verification"
                       target="_blank"
                       rel="noreferrer"
                     >
-                      Bảo mật Google <ExternalLink size={11} />
+                      Bật Xác minh 2 bước Google <ExternalLink size={11} />
                     </a>
                     .
                   </li>
@@ -382,20 +386,64 @@ export function SettingsPage() {
 
               <label>
                 Google App Password (16 ký tự)
-                <input
-                  type="password"
-                  autoComplete="off"
-                  placeholder={
-                    user.hasSmtpConfig
-                      ? "Đã lưu App Password · nhập mã mới để thay thế"
-                      : "xxxx xxxx xxxx xxxx"
-                  }
-                  value={smtpAppPassword}
-                  onChange={(e) => setSmtpAppPassword(e.target.value)}
-                />
+                <div className="password-reveal-wrap">
+                  <input
+                    type={showSmtpPass ? "text" : "password"}
+                    autoComplete="off"
+                    placeholder={
+                      user.hasSmtpConfig
+                        ? "Đã lưu App Password · bấm biểu tượng mắt để xem hoặc nhập mã mới"
+                        : "xxxx xxxx xxxx xxxx"
+                    }
+                    value={smtpAppPassword}
+                    onChange={(e) => setSmtpAppPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="password-reveal-btn"
+                    title={showSmtpPass ? "Ẩn App Password" : "Hiện App Password"}
+                    aria-label={showSmtpPass ? "Ẩn App Password" : "Hiện App Password"}
+                    disabled={loadingSmtpPass}
+                    onClick={async () => {
+                      if (showSmtpPass) {
+                        setShowSmtpPass(false);
+                        return;
+                      }
+                      if (!smtpAppPassword && user.hasSmtpConfig) {
+                        setLoadingSmtpPass(true);
+                        try {
+                          const data = await api<{ smtpAppPassword: string }>(
+                            "/settings/smtp-password",
+                          );
+                          if (data.smtpAppPassword) {
+                            const formatted = data.smtpAppPassword
+                              .replace(/(.{4})(?=.)/g, "$1 ")
+                              .trim();
+                            setSmtpAppPassword(formatted);
+                          }
+                          setShowSmtpPass(true);
+                        } catch (err) {
+                          toast((err as Error).message, true);
+                        } finally {
+                          setLoadingSmtpPass(false);
+                        }
+                      } else {
+                        setShowSmtpPass(true);
+                      }
+                    }}
+                  >
+                    {loadingSmtpPass ? (
+                      <LoaderCircle className="spin" size={16} />
+                    ) : showSmtpPass ? (
+                      <EyeOff size={16} />
+                    ) : (
+                      <Eye size={16} />
+                    )}
+                  </button>
+                </div>
                 <small>
-                  Mật khẩu ứng dụng được mã hóa AES-256-GCM phía máy chủ và
-                  không bao giờ hiển thị lại sau khi lưu.
+                  Mật khẩu ứng dụng được mã hóa AES-256-GCM phía máy chủ. Bấm
+                  biểu tượng con mắt để ẩn/hiện thoải mái khi cần xem lại.
                 </small>
               </label>
 
@@ -441,6 +489,7 @@ export function SettingsPage() {
                             onSuccess: () => {
                               setSmtpEmail("");
                               setSmtpAppPassword("");
+                              setShowSmtpPass(false);
                               setSmtpSenderName(user.name || "");
                             },
                           },
@@ -468,7 +517,10 @@ export function SettingsPage() {
                       payload.smtpAppPassword = smtpAppPassword.trim();
                     }
                     save.mutate(payload, {
-                      onSuccess: () => setSmtpAppPassword(""),
+                      onSuccess: () => {
+                        setSmtpAppPassword("");
+                        setShowSmtpPass(false);
+                      },
                     });
                   }}
                 >
