@@ -13,7 +13,10 @@ import {
   type JobDoc,
 } from "./db";
 import { decryptSecret } from "./auth";
-import { readTableWithGemini } from "./gemini";
+import {
+  readTableWithGemini,
+  InvalidGradebookImageError,
+} from "./gemini";
 import { fold, normalizeGrade, normalizeIdentifier, pickHighestGrade } from "./domain";
 import { reportColumnRole, type ReportScan } from "./report-data";
 import { worker } from "./worker-client";
@@ -95,6 +98,10 @@ export async function processPhotoPage(
         usedGeminiTable = true;
       }
     } catch (err: any) {
+      // If ScoreHub v1 explicitly rejected an unrelated or unreadable image, stop immediately instead of falling back
+      if (err instanceof InvalidGradebookImageError) {
+        throw err;
+      }
       console.warn(
         "[ScoreHub v1] Falling back to ScoreHub v2:",
         err?.message || err,
@@ -428,6 +435,56 @@ export async function processPhotoPage(
         sttOffsets.sort((a, b) => a - b);
         const offset = sttOffsets[Math.floor(sttOffsets.length / 2)];
         for (let i = 0; i < scan.rows.length; i++) assign(i, i + offset);
+      }
+    }
+
+    // Guard: if the photo clearly contains student names/IDs (>= 3 rows) yet ZERO matched the class roster,
+    // reject instead of blindly mapping row-for-row (prevents uploading another class's sheet by mistake).
+    if (anchors.length === 0 && roster.length >= 3) {
+      const readableIdentities = scan.rows.filter((row, i) => {
+        const hasId = Boolean(ids[i] && ids[i].length >= 4);
+        const cleaned =
+          nameIndex >= 0
+            ? normName(
+                String(row[nameIndex]?.raw ?? "").replace(
+                  /^\d{1,3}[\s.,:|-]+/,
+                  "",
+                ),
+              )
+            : "";
+        const hasName = cleaned.split(" ").filter(Boolean).length >= 2 && cleaned.length >= 6;
+        return hasId || hasName;
+      });
+      if (readableIdentities.length >= Math.min(3, scan.rows.length)) {
+        const rosterTokenSets = roster.map((s) =>
+          new Set(
+            normName(
+              s.name ||
+                [s.extraFields?.["Họ và tên lót"], s.extraFields?.["Tên"]]
+                  .filter(Boolean)
+                  .join(" "),
+            )
+              .split(" ")
+              .filter(Boolean),
+          ),
+        );
+        const hasAnyFuzzyMatch = scan.rows.some((row) => {
+          if (nameIndex < 0) return false;
+          const tokens = normName(
+            String(row[nameIndex]?.raw ?? "").replace(/^\d{1,3}[\s.,:|-]+/, ""),
+          )
+            .split(" ")
+            .filter(Boolean);
+          if (tokens.length < 2) return false;
+          return rosterTokenSets.some(
+            (set) => tokens.filter((t) => set.has(t)).length >= Math.max(2, tokens.length - 1),
+          );
+        });
+        if (!hasAnyFuzzyMatch) {
+          throw new Error(
+            "Danh sách học sinh trên ảnh không khớp với lớp hiện tại. Hãy kiểm tra xem bạn có tải nhầm ảnh của lớp khác không.",
+          );
+        }
       }
     }
 

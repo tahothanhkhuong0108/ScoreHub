@@ -11,6 +11,14 @@ export class ProviderError extends Error {
   }
 }
 
+export class InvalidGradebookImageError extends Error {
+  public status = 422;
+  constructor(message: string) {
+    super(message);
+    this.name = "InvalidGradebookImageError";
+  }
+}
+
 export const GEMINI_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
@@ -192,6 +200,9 @@ const SCORE_KEY_META: Record<string, { role: string; label: string }> = {
 
 const TABLE_PROMPT = `Extract all student score rows from this Vietnamese gradebook photo. No bounding boxes, no coordinates, no explanations.
 
+If the image is NOT a student gradebook/score table, or is too blurry/unreadable to read scores, return ONLY:
+{"isGradebook":false,"reason":"Ảnh không phải bảng điểm hoặc quá mờ không đọc được."}
+
 Score column keys:
 - "tx1","tx2","tx3","tx4" = ĐĐGtx 1..4
 - "gk" = ĐĐG gk, "ck" = ĐĐG ck, "tb" = ĐTB mhk, "tb1"/"tb2"/"tbcn" = HK1/HK2/CN
@@ -205,7 +216,7 @@ Rules:
 - To save tokens: OMIT blank score keys from "scores", and OMIT "studentId" if not printed on the sheet.
 
 Strict JSON:
-{"columns":["tx1","tx2","gk"],"rows":[{"stt":1,"name":"Nguyễn Văn A","scores":{"tx1":"8.5","gk":"7.5"}}]}`;
+{"isGradebook":true,"columns":["tx1","tx2","gk"],"rows":[{"stt":1,"name":"Nguyễn Văn A","scores":{"tx1":"8.5","gk":"7.5"}}]}`;
 
 const EMPTY_POLY: [number, number][] = [
   [0, 0],
@@ -243,6 +254,8 @@ export async function readTableWithGemini(
   );
 
   let parsed: {
+    isGradebook?: boolean;
+    reason?: string;
     columns?: string[];
     rows?: Array<{
       stt?: number | string | null;
@@ -255,12 +268,21 @@ export async function readTableWithGemini(
     const cleaned = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
     parsed = JSON.parse(cleaned);
   } catch {
-    throw new ProviderError("Gemini trả về dữ liệu bảng điểm không hợp lệ.", 502);
+    throw new ProviderError("Dữ liệu nhận dạng bảng điểm không hợp lệ.", 502);
+  }
+
+  if (parsed.isGradebook === false) {
+    throw new InvalidGradebookImageError(
+      parsed.reason?.trim() ||
+        "Ảnh tải lên không phải bảng điểm hoặc quá mờ không thể nhận dạng.",
+    );
   }
 
   const rawRows = Array.isArray(parsed.rows) ? parsed.rows : [];
   if (!rawRows.length) {
-    throw new ProviderError("Gemini chưa nhận diện được hàng học sinh nào trên ảnh.", 502);
+    throw new InvalidGradebookImageError(
+      "Không tìm thấy bảng điểm hợp lệ trên ảnh. Hãy kiểm tra lại ảnh gốc.",
+    );
   }
 
   const detectedKeys: string[] = [];
@@ -275,7 +297,9 @@ export async function readTableWithGemini(
     }
   }
   if (!detectedKeys.length) {
-    throw new ProviderError("Gemini không tìm thấy cột điểm nào trên ảnh.", 502);
+    throw new InvalidGradebookImageError(
+      "Không tìm thấy cột điểm nào trên ảnh. Hãy kiểm tra lại ảnh gốc.",
+    );
   }
 
   const hasStudentId = rawRows.some((r) => String(r.studentId ?? "").trim().length > 0);
