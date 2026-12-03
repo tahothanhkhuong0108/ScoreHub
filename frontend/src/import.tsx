@@ -239,11 +239,12 @@ export function ImportPage() {
               <Files size={25} />
             </span>
             <div>
-              <span className="eyebrow">MẪU EXCEL CHUẨN OCR</span>
+              <span className="eyebrow">MẪU EXCEL CHUẨN NHẬP ĐIỂM</span>
               <h3>Chưa có file bảng điểm đúng cấu trúc?</h3>
               <p>
-                Tải file mẫu 14 cột có sẵn khung viền đen và khổ in ngang để nhập
-                dữ liệu, in ra giấy và chụp ảnh đối chiếu chính xác.
+                Tải file mẫu chuẩn học kỳ (chỉ bắt buộc <strong>STT</strong> và{" "}
+                <strong>Mã học sinh</strong>, có sẵn cột <strong>Email</strong>{" "}
+                không bắt buộc và các cột điểm trống sẵn sàng nhập điểm bằng ảnh).
               </p>
             </div>
             <a

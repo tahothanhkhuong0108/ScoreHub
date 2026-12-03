@@ -684,7 +684,7 @@ test("admin and teacher share one workspace; Excel template creates a class with
   assert.equal((await request(`/imports/${draft.id}/commit`, { sheets: [], images: [] }, cookies.wsteacher)).response.status, 403);
   assert.deepEqual(
     sheet.columns.map((c: any) => c.label),
-    ["ĐĐGtx 1", "ĐĐGtx 2", "ĐĐGtx 3", "ĐĐGtx 4", "ĐĐGgk", "ĐĐGck", "ĐTB mhkI", "ĐTB mhkII", "ĐTB mcn", "Đánh giá lại", "Practice"],
+    ["ĐĐGtx 1", "ĐĐGtx 2", "ĐĐGtx 3", "ĐĐGtx 4", "ĐĐGgk", "ĐĐGck", "ĐTB mhk", "Practice"],
   );
   const commit = await request(
     `/imports/${draft.id}/commit`,
@@ -703,10 +703,10 @@ test("admin and teacher share one workspace; Excel template creates a class with
   const listT = await request("/classes", undefined, cookies.wsteacher);
   assert.ok(listT.data.some((c: any) => c.id === newId));
   const detailT = (await request(`/classes/${newId}`, undefined, cookies.wsteacher)).data;
-  const generated = detailT.students.find((s: any) => s.name === "Lê Hoàng Cường");
-  assert.equal(generated.externalId, "312023003");
+  const generated = detailT.students.find((s: any) => s.name === "Trương Tuấn Anh");
+  assert.equal(generated.externalId, "4826216610");
   const blank = detailT.students
-    .find((s: any) => s.externalId === "312023002")
+    .find((s: any) => s.externalId === "4861115272")
     .cells.find((c: any) => c.expectedValue === null);
   assert.ok(blank);
   const edit = await request(
@@ -891,4 +891,76 @@ test("Google SMTP settings, per-student Excel report, low-score email send and r
   } finally {
     module.setSmtpTransporterFactory(null);
   }
+});
+
+test("official workbook import, STT+ID-only roster, default Email column, blank template, and Đ/CĐ grades", async () => {
+  // 1. Template endpoint returns 12-column blank-score workbook with only STT & Mã học sinh required
+  const tplRes = await fetch(`${base}/api/templates/class-excel`, {
+    headers: { cookie: cookieA },
+  });
+  assert.equal(tplRes.status, 200);
+  const tplWb = new ExcelJS.Workbook();
+  await tplWb.xlsx.load(Buffer.from(await tplRes.arrayBuffer()));
+  const tplWs = tplWb.getWorksheet("Bang_Diem_Mau")!;
+  const hdrs: string[] = [];
+  for (let c = 1; c <= 12; c++) {
+    const v = tplWs.getRow(1).getCell(c).value as any;
+    hdrs.push(v?.richText ? v.richText.map((x: any) => x.text).join("") : String(v ?? ""));
+  }
+  assert.match(hdrs[0], /STT\s*\*/);
+  assert.match(hdrs[1], /Mã học sinh\s*\*/);
+  assert.equal(hdrs[4], "Email");
+  assert.equal(hdrs[5], "ĐĐGtx 1");
+  assert.equal(hdrs[11], "ĐTB mhk");
+  assert.equal(tplWs.getRow(2).getCell(6).value, null, "sample scores must be blank");
+
+  // 2. Upload minimal Excel with ONLY STT and Mã học sinh (no Ngày sinh, no score columns)
+  const minWb = new ExcelJS.Workbook();
+  const minWs = minWb.addWorksheet("Lop_Toi_Gian");
+  minWs.addRow(["STT", "Mã học sinh"]);
+  minWs.addRow([1, "4861000001"]);
+  minWs.addRow([2, "4861000002"]);
+  const minBuf = Buffer.from(await minWb.xlsx.writeBuffer());
+  const fd = new FormData();
+  fd.append("files", new Blob([minBuf]), "minimal.xlsx");
+  const impRes = await fetch(`${base}/api/imports`, {
+    method: "POST",
+    headers: { cookie: cookieA },
+    body: fd,
+  });
+  const impData = (await impRes.json()) as any;
+  assert.equal(impRes.status, 200, JSON.stringify(impData));
+  assert.equal(impData.sheets.length, 1);
+  assert.equal(impData.sheets[0].rows.length, 2);
+  assert.ok(impData.sheets[0].excelColumns.some((c: any) => c.label === "Email"));
+
+  // 3. Qualitative letter grades (Đ / CĐ) accepted on cell PATCH
+  const clsRes = await request("/classes", {
+    name: "Lớp 8/4 - HĐTN Test",
+    subject: "HĐTN",
+    columns: [{ key: "tx1", label: "ĐĐGtx 1" }],
+  });
+  assert.equal(clsRes.response.status, 201);
+  await request(`/classes/${clsRes.data.id}/students`, {
+    externalId: "4843711771",
+    name: "Nguyễn Phúc An",
+  });
+  const clsDetail = (await request(`/classes/${clsRes.data.id}`)).data;
+  const targetCellId = clsDetail.students[0].cells[0].id;
+  const patchD = await request(
+    `/classes/${clsRes.data.id}/cells/${targetCellId}`,
+    { value: "đ" },
+    cookieA,
+    "PATCH",
+  );
+  assert.equal(patchD.response.status, 200);
+  const afterD = (await request(`/classes/${clsRes.data.id}`)).data;
+  assert.equal(afterD.students[0].cells[0].expectedValue, "Đ");
+  const patchCD = await request(
+    `/classes/${clsRes.data.id}/cells/${targetCellId}`,
+    { value: "CĐ" },
+    cookieA,
+    "PATCH",
+  );
+  assert.equal(patchCD.response.status, 200);
 });

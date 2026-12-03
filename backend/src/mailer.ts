@@ -89,6 +89,12 @@ export function parseNumericScore(raw: string | null | undefined): number | null
   return Number.isFinite(n) && n >= 0 && n <= 10 ? n : null;
 }
 
+export function isLowAlertGrade(raw: string | null | undefined): boolean {
+  const num = parseNumericScore(raw);
+  if (num !== null) return num < 5;
+  return String(raw ?? "").trim().toUpperCase() === "CĐ";
+}
+
 export function formatScoreVi(n: number) {
   return n.toLocaleString("vi-VN", { maximumFractionDigits: 2 });
 }
@@ -287,21 +293,28 @@ export async function buildStudentExcelBuffer(
   student.scores.forEach((sc, idx) => {
     const row = sheet.getRow(9 + idx);
     row.height = 23;
-    const isLow = sc.numeric !== null && sc.numeric < 5;
+    const upperRaw = String(sc.raw ?? "").trim().toUpperCase();
+    const isLetterFail = upperRaw === "CĐ";
+    const isLetterPass = upperRaw === "Đ";
+    const isLow = (sc.numeric !== null && sc.numeric < 5) || isLetterFail;
     const isMid = sc.numeric !== null && sc.numeric >= 5 && sc.numeric < 8;
-    const isHigh = sc.numeric !== null && sc.numeric >= 8;
+    const isHigh = (sc.numeric !== null && sc.numeric >= 8) || isLetterPass;
     if (isLow) lowCount++;
     if (sc.numeric !== null) numericScores.push(sc.numeric);
 
-    const statusText = isLow
-      ? "Cần cải thiện (< 5)"
-      : isMid
-        ? "Đạt (5 – < 8)"
-        : isHigh
-          ? "Tốt (≥ 8)"
-          : sc.raw
-            ? sc.raw
-            : "Chưa có điểm";
+    const statusText = isLetterFail
+      ? "Chưa đạt (CĐ) · Cần cải thiện"
+      : isLetterPass
+        ? "Đạt (Đ)"
+        : isLow
+          ? "Cần cải thiện (< 5)"
+          : isMid
+            ? "Đạt (5 – < 8)"
+            : isHigh
+              ? "Tốt (≥ 8)"
+              : sc.raw
+                ? sc.raw
+                : "Chưa có điểm";
 
     row.getCell(1).value = idx + 1;
     row.getCell(2).value = sc.fullLabel;
@@ -405,7 +418,11 @@ export function buildAlertEmailHtml(
     attachExcel?: boolean;
   },
 ) {
-  const lowScores = student.scores.filter((s) => s.numeric !== null && s.numeric < 5);
+  const lowScores = student.scores.filter(
+    (s) =>
+      (s.numeric !== null && s.numeric < 5) ||
+      String(s.raw ?? "").trim().toUpperCase() === "CĐ",
+  );
   const focusScore =
     (options.focusColumnKey &&
       student.scores.find((s) => s.columnKey === options.focusColumnKey)) ||
@@ -414,7 +431,10 @@ export function buildAlertEmailHtml(
 
   const lowSummary = lowScores.length
     ? lowScores
-        .map((s) => `${s.fullLabel} (${formatScoreVi(s.numeric!)})`)
+        .map(
+          (s) =>
+            `${s.fullLabel} (${s.numeric !== null ? formatScoreVi(s.numeric) : s.raw})`,
+        )
         .join(", ")
     : focusScore
       ? `${focusScore.fullLabel} (${focusScore.numeric !== null ? formatScoreVi(focusScore.numeric) : focusScore.raw || "—"})`
@@ -454,16 +474,19 @@ export function buildAlertEmailHtml(
     .map(
       (s) => `
       <span style="display:inline-block;margin:4px 6px 4px 0;padding:6px 12px;border-radius:999px;background:#fff1f3;border:1px solid #fecdd3;color:#dc4059;font-size:13px;font-weight:700;">
-        ${escapeHtml(s.fullLabel)}: ${formatScoreVi(s.numeric!)} điểm
+        ${escapeHtml(s.fullLabel)}: ${s.numeric !== null ? `${formatScoreVi(s.numeric)} điểm` : escapeHtml(s.raw)}
       </span>`,
     )
     .join("");
 
   const rowsHtml = student.scores
     .map((sc) => {
-      const isLow = sc.numeric !== null && sc.numeric < 5;
+      const upperRaw = String(sc.raw ?? "").trim().toUpperCase();
+      const isLetterFail = upperRaw === "CĐ";
+      const isLetterPass = upperRaw === "Đ";
+      const isLow = (sc.numeric !== null && sc.numeric < 5) || isLetterFail;
       const isMid = sc.numeric !== null && sc.numeric >= 5 && sc.numeric < 8;
-      const isHigh = sc.numeric !== null && sc.numeric >= 8;
+      const isHigh = (sc.numeric !== null && sc.numeric >= 8) || isLetterPass;
       const rowBg = isLow ? "#fff5f6" : "#ffffff";
       const pillBg = isLow
         ? "#ffe4e8"
@@ -481,13 +504,17 @@ export function buildAlertEmailHtml(
             : "#6b7280";
       const scoreDisplay =
         sc.numeric !== null ? formatScoreVi(sc.numeric) : sc.raw || "—";
-      const statusLabel = isLow
-        ? "Dưới 5 · Cần cải thiện"
-        : isMid
-          ? "Đạt (5 – < 8)"
-          : isHigh
-            ? "Tốt (≥ 8)"
-            : "Chưa có điểm";
+      const statusLabel = isLetterFail
+        ? "Chưa đạt (CĐ) · Cần cải thiện"
+        : isLetterPass
+          ? "Đạt (Đ)"
+          : isLow
+            ? "Dưới 5 · Cần cải thiện"
+            : isMid
+              ? "Đạt (5 – < 8)"
+              : isHigh
+                ? "Tốt (≥ 8)"
+                : "Chưa có điểm";
       return `
         <tr style="background:${rowBg};">
           <td style="padding:10px 12px;border-bottom:1px solid #eef0f3;font-size:13px;color:#111827;font-weight:${isLow ? "700" : "500"};">

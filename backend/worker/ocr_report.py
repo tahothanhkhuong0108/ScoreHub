@@ -88,10 +88,10 @@ def column_role(label):
         match = pattern.fullmatch(key)
         if match:
             return role + (match[1] if match.lastindex else "")
-    # Forgiving OCR-glitch matches for small or tilted printed table headers
-    if re.fullmatch(r"m[a4]h[o0]cs[i1l]n[h]?|m[a4]s[o0]h[o0]cs[i1l]nh?", key):
+    # Forgiving OCR-glitch matches for small or tilted printed table headers (handles dropped Vietnamese 'ọ' -> 'hc')
+    if re.fullmatch(r"m[a4]h[o0]?[ce]s[i1l]n[h]?|m[a4]s[o0]h[o0]?[ce]s[i1l]nh?", key):
         return "studentId"
-    if re.fullmatch(r"h[o0]v[a4]t[e3]n(?:h[o0][ce]s[i1l]n[h]?|s[i1l]nhv[i1l][e3]n)?", key):
+    if re.fullmatch(r"h[o0]v[a4]t[e3]n(?:h[o0]?[ce]s[i1l]n[h]?|s[i1l]nhv[i1l][e3]n)?", key):
         return "studentName"
     if re.fullmatch(r"ng[a4]ys[i1l]nh?", key):
         return "birthDate"
@@ -361,12 +361,12 @@ def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recogni
             score = rank + evidence
             if best is None or score > best[0]:
                 best = (score, image, transform, width, height, xs, ys, first_row, columns)
-        if best is not None and any(r.startswith("score:") for r, _ in best[8].values()):
+        if best is not None and any(r.startswith("score:") for r, _ in best[8].values()) and any(r == "studentId" for r, _ in best[8].values()):
             break
-        # Fast path: if upright 0-deg grid detection failed, try angle-invariant text reader
-        # immediately before wasting time sweeping 90/270/180 straight-line grids.
+        # Fast path: if upright 0-deg grid detection failed (or missed studentId), try angle-invariant text reader
+        # immediately before wasting time sweeping 90/270/180 straight-line grids or reading a broken grid!
         if (
-            best is None
+            (best is None or not any(r == "studentId" for r, _ in best[8].values()))
             and rotations == (0,)
             and detect_text is not None
             and not payload.get("skipTextFallback")
@@ -399,7 +399,8 @@ def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recogni
         cols = scan_obj.get("columns", [])
         id_i = next((i for i, c in enumerate(cols) if c["role"] == "studentId"), -1)
         if id_i < 0:
-            return len(scan_obj["rows"])
+            # Never trust a rigid grid that failed to find the studentId column.
+            return 0
         return sum(
             1 for r in scan_obj["rows"]
             if len(r) > id_i and sum(ch.isdigit() for ch in str(r[id_i].get("raw", ""))) >= 4

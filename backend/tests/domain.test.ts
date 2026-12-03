@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalizeGrade,
   normalizeIdentifier,
+  pickHighestGrade,
   statusFor,
 } from "../src/domain";
 import { readGradeWithGemini } from "../src/gemini";
@@ -20,6 +21,15 @@ test("exact decimals, zero, identifiers and invalid scores", () => {
   assert.equal(normalizeIdentifier("3.12023001E8"), "312023001");
   assert.equal(normalizeIdentifier(" 25cntt001 "), "25CNTT001");
   assert.equal(normalizeIdentifier("00123"), "00123");
+  // Qualitative letter grades (Đ / CĐ) & multi-score max rule
+  assert.equal(normalizeGrade("Đ"), "Đ");
+  assert.equal(normalizeGrade("đ"), "Đ");
+  assert.equal(normalizeGrade("CĐ"), "CĐ");
+  assert.equal(normalizeGrade("cd"), "CĐ");
+  assert.equal(pickHighestGrade("4,2 7,5"), "7.5");
+  assert.equal(pickHighestGrade("5.0 / 5.5"), "5.5");
+  assert.equal(pickHighestGrade("8.0 6.5"), "8");
+  assert.equal(pickHighestGrade("Đ"), "Đ");
 });
 test("comparison colors are independent of review state", () => {
   assert.equal(

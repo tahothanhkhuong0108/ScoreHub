@@ -13,6 +13,7 @@
     "setup": "npm run setup --workspace backend",
     "db:export": "npm run db:export --workspace backend",
     "db:restore": "npm run db:restore --workspace backend",
+    "db:reset-official": "npm run db:reset-official --workspace backend",
     "seed": "npm run seed --workspace backend",
     "build": "npm run build --workspace frontend && npm run build --workspace backend",
     "test": "npm test --workspace backend",

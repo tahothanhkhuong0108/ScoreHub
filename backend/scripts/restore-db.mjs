@@ -54,6 +54,9 @@ export async function restoreDb({ ifEmpty = false } = {}) {
         console.log(`  - ${name}: ${Array.isArray(docs) ? docs.length : 0} documents`);
       }
     }
+    if ((await db.listCollections({ name: "class_versions" }).toArray()).length > 0) {
+      await db.dropCollection("class_versions").catch(() => {});
+    }
 
     if (existsSync(filesBackupDir)) {
       mkdirSync(storageRoot, { recursive: true });

@@ -475,6 +475,18 @@ def _complete_missing_headers(headers, boxes, slope, intercept):
                 headers.insert(idx_dt, _make_hdr("studentName", "Họ và tên học sinh", nx, gap * 0.55, id_c["h"]))
                 roles = [c["role"] for c in headers]
 
+    # 0b. Recover missing ĐĐGtx when birthDate and ĐĐGgk/ĐĐGck/ĐTB mhk have a wide gap between them (e.g. page 2 back sheets!)
+    if "birthDate" in roles and "score:regular:1" not in roles:
+        idx_dt = roles.index("birthDate")
+        next_sc_idx = next((k for k in range(idx_dt + 1, len(roles)) if roles[k].startswith("score:")), -1)
+        if next_sc_idx == idx_dt + 1:
+            dt_c, sc_c = headers[idx_dt], headers[next_sc_idx]
+            gap = sc_c["cx"] - dt_c["cx"]
+            if gap > max(180.0, (dt_c["x1"] - dt_c["x0"]) * 1.9):
+                tx_x = (dt_c["cx"] + sc_c["cx"]) / 2.0
+                headers.insert(next_sc_idx, _make_hdr("score:regular:1", "ĐĐGtx", tx_x, gap * 0.65, dt_c["h"]))
+                roles = [c["role"] for c in headers]
+
     # 1. Recover missing ĐĐGgk and/or ĐĐGck between ĐĐGtx and ĐTB mhk (standard THCS 8-col layout)
     if "score:regular:1" in roles and "score:average" in roles:
         idx_tx = roles.index("score:regular:1")
@@ -715,23 +727,68 @@ def _project_pts(pts, H):
     return cv2.perspectiveTransform(arr, H).reshape(-1, 2)
 
 
-def _cell_has_ink(crop, min_pixels=14):
-    if crop is None or crop.size == 0 or min(crop.shape[:2]) < 4:
+def _cell_has_ink(crop, min_pixels=18, is_score=False):
+    if crop is None or crop.size == 0 or min(crop.shape[:2]) < 6:
         return False
+    h, w = crop.shape[:2]
+    if is_score:
+        ix = min(max(3, int(round(w * 0.07))), max(2, w // 6))
+        iy = min(max(2, int(round(h * 0.10))), max(2, h // 6))
+        inner = crop[iy:h - iy, ix:w - ix]
+        if inner.size and min(inner.shape[:2]) >= 5:
+            crop = inner
+            h, w = crop.shape[:2]
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    level = min(168, max(95, float(np.percentile(gray, 85)) - 30))
-    _, _, stats, _ = cv2.connectedComponentsWithStats((gray < level).astype("uint8"))
-    h, w = gray.shape
+    bg = float(np.percentile(gray, 82))
+    level = min(176.0, max(75.0, bg - 30.0))
+    b_ch, _, r_ch = cv2.split(crop)
+    blue_ink = (b_ch.astype("int16") - r_ch.astype("int16") > 14) & (gray < min(225.0, bg - 14.0))
+    mask = ((gray < level) | blue_ink).astype("uint8")
+    _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
     ink_total = 0
+    max_comp_h = 0
+    edge_x = max(3, int(round(w * 0.08)))
+    edge_y = max(2, int(round(h * 0.10)))
     for x, y, cw, ch, area in stats[1:]:
-        # Ignore thin cell border lines hugging the crop edge
-        if (x <= 1 or x + cw >= w - 1) and cw <= 3 and ch > h * 0.50:
+        if (x <= edge_x or x + cw >= w - edge_x) and cw <= max(5, int(w * 0.14)) and ch > h * 0.50:
             continue
-        if (y <= 1 or y + ch >= h - 1) and ch <= 3 and cw > w * 0.50:
+        if (y <= edge_y or y + ch >= h - edge_y) and ch <= max(5, int(h * 0.16)) and cw > w * 0.50:
+            continue
+        if cw <= 3 and ch > h * 0.72 and area < ch * 2.6:
+            continue
+        if ch <= 3 and cw > w * 0.72 and area < cw * 2.6:
             continue
         if area >= 4:
             ink_total += int(area)
+            if ch > max_comp_h:
+                max_comp_h = int(ch)
+    if is_score and max_comp_h < max(5, int(h * 0.18)):
+        return False
     return ink_total >= min_pixels
+
+
+def _detect_text_fast(image, detect_text, max_side=1850):
+    """Run full-page text detection at a capped resolution (~4-5x faster on 12MP photos) and scale coords back."""
+    h, w = image.shape[:2]
+    longest = max(h, w)
+    if longest <= max_side:
+        return detect_text(image)
+    scale = max_side / float(longest)
+    small = cv2.resize(
+        image,
+        (max(32, int(round(w * scale))), max(32, int(round(h * scale)))),
+        interpolation=cv2.INTER_AREA,
+    )
+    items = detect_text(small)
+    inv_x = w / float(small.shape[1])
+    inv_y = h / float(small.shape[0])
+    scaled = []
+    for pts, txt, conf in items:
+        p = np.asarray(pts, dtype="float32").copy()
+        p[:, 0] *= inv_x
+        p[:, 1] *= inv_y
+        scaled.append((p, txt, conf))
+    return scaled
 
 
 def _canonical_label(role, raw):
@@ -744,7 +801,7 @@ def _canonical_label(role, raw):
 
 def _evaluate_orientation(bgr, base_deg, detect_text, column_role):
     rot_img, M_base = _rotate_90(bgr, base_deg)
-    raw = detect_text(rot_img)
+    raw = _detect_text_fast(rot_img, detect_text)
     boxes = _wrap_boxes(raw)
     if len(boxes) < 4:
         return None
@@ -765,7 +822,7 @@ def _evaluate_orientation(bgr, base_deg, detect_text, column_role):
                 })
             rot_img, T_crop = _crop_to_content(rot_img, proj_boxes, pad_frac=0.09)
             M_total = (T_crop @ M_total).astype("float32")
-            boxes = _wrap_boxes(detect_text(rot_img))
+            boxes = _wrap_boxes(_detect_text_fast(rot_img, detect_text))
             if len(boxes) < 4:
                 return None
 
@@ -1012,6 +1069,57 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
     else:
         edges[-1] = min(float(out_w - 1), col_bounds[-1][1] + 10.0)
 
+    # Expand a single wide merged "ĐĐGtx" column (4 faint sub-columns in Vietnamese THCS/THPT gradebooks)
+    # into 4 individual score columns (ĐĐGtx 1..4) so each sub-column maps 1-to-1 with Excel!
+    reg1_idx = next((i for i, c in enumerate(rect_headers) if c["role"] == "score:regular:1"), -1)
+    has_reg2 = any(c["role"] == "score:regular:2" for c in rect_headers)
+    if reg1_idx >= 0 and not has_reg2:
+        tx_left, tx_right = edges[reg1_idx], edges[reg1_idx + 1]
+        tx_w = tx_right - tx_left
+        narrow_widths = [
+            edges[k + 1] - edges[k]
+            for k, c in enumerate(rect_headers)
+            if c["role"] in ("score:midterm", "score:endterm", "score:average")
+        ]
+        ref_narrow = float(np.median(narrow_widths)) if narrow_widths else (out_w * 0.065)
+        if tx_w >= max(out_w * 0.14, ref_narrow * 2.1):
+            # Try snapping 3 interior vertical gridlines inside the ĐĐGtx band on flat_img
+            y_top_scan = max(0, int(round(v_header_bot + 4)))
+            y_bot_scan = min(out_h, int(round(footer_v_cut if footer_v_cut is not None else out_h - 4)))
+            x_l_int = max(0, int(round(tx_left)))
+            x_r_int = min(out_w, int(round(tx_right)))
+            sub_splits = [tx_left + tx_w * frac for frac in (0.25, 0.50, 0.75)]
+            if y_bot_scan - y_top_scan >= 60 and x_r_int - x_l_int >= 80:
+                band = cv2.cvtColor(flat_img[y_top_scan:y_bot_scan, x_l_int:x_r_int], cv2.COLOR_BGR2GRAY)
+                v_mask = cv2.adaptiveThreshold(
+                    band, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 3,
+                )
+                v_kern = max(20, min(90, (y_bot_scan - y_top_scan) // 5))
+                v_lines = cv2.morphologyEx(v_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_kern)))
+                v_proj = np.count_nonzero(v_lines, axis=0)
+                band_h = y_bot_scan - y_top_scan
+                snapped = []
+                for frac in (0.25, 0.50, 0.75):
+                    ideal_rel = int(round((x_r_int - x_l_int) * frac))
+                    tol_rel = max(6, int(round((x_r_int - x_l_int) * 0.06)))
+                    lo = max(0, ideal_rel - tol_rel)
+                    hi = min(len(v_proj), ideal_rel + tol_rel + 1)
+                    if hi > lo and v_proj[lo:hi].max() >= band_h * 0.22:
+                        peak = lo + int(np.argmax(v_proj[lo:hi]))
+                        snapped.append(float(x_l_int + peak))
+                    else:
+                        snapped.append(tx_left + tx_w * frac)
+                if snapped[0] < snapped[1] - 12 and snapped[1] < snapped[2] - 12:
+                    sub_splits = snapped
+            base_hdr = rect_headers[reg1_idx]
+            new_hdrs = [
+                {**base_hdr, "role": f"score:regular:{n}", "raw": f"ĐĐGtx {n}"}
+                for n in range(1, 5)
+            ]
+            rect_headers = rect_headers[:reg1_idx] + new_hdrs + rect_headers[reg1_idx + 1:]
+            edges = edges[:reg1_idx + 1] + sub_splits + edges[reg1_idx + 1:]
+            n_cols = len(rect_headers)
+
     # Step 5: Row clustering in rectified space
     def _col_of(u):
         for idx in range(n_cols):
@@ -1191,35 +1299,50 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
             conf = min((t["conf"] for t in toks), default=0.0)
             blank = not raw
 
-            # Crop from flat rectified table if missed or low-confidence ID
+            # Crop from flat rectified table if missed, low-confidence ID, or verify score ink
             is_score = role.startswith("score:")
-            need_crop_read = (
-                (not raw and not (is_score and skip_score_crops))
-                or (role == "studentId" and (conf < 0.90 or not _is_student_id_text(raw)))
-            )
-            if need_crop_read:
-                x0i = max(0, int(round(left + 2)))
-                x1i = min(out_w, int(round(right - 2)))
-                y0i = max(0, int(round(top + 2)))
-                y1i = min(out_h, int(round(bot - 2)))
-                crop = flat_img[y0i:y1i, x0i:x1i] if (x1i > x0i + 4 and y1i > y0i + 4) else None
-                min_ink = 24 if is_score else 14
-                has_ink = _cell_has_ink(crop, min_pixels=min_ink)
-                if has_ink:
+            x0i = max(0, int(round(left + 2)))
+            x1i = min(out_w, int(round(right - 2)))
+            y0i = max(0, int(round(top + 2)))
+            y1i = min(out_h, int(round(bot - 2)))
+            crop = flat_img[y0i:y1i, x0i:x1i] if (x1i > x0i + 4 and y1i > y0i + 4) else None
+
+            if is_score:
+                has_ink = _cell_has_ink(crop, min_pixels=18, is_score=True)
+                if not has_ink:
+                    # Reject stray gridline/border hallucination on blank score cells!
+                    raw, conf, blank = "", 0.0, True
+                elif not raw and not skip_score_crops:
                     read_crop = crop
                     if read_crop.shape[0] < 38:
-                        scale = 2.2
-                        read_crop = cv2.resize(read_crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-                    c_raw, c_conf = recognize(read_crop, numeric=is_score)
+                        read_crop = cv2.resize(read_crop, None, fx=2.2, fy=2.2, interpolation=cv2.INTER_CUBIC)
+                    c_raw, c_conf = recognize(read_crop, numeric=True)
                     c_raw = c_raw.strip()
-                    if not raw and c_raw:
+                    if c_raw:
                         raw, conf, blank = c_raw, float(c_conf), False
-                    elif role == "studentId" and _is_student_id_text(c_raw) and (not _is_student_id_text(raw) or c_conf > conf):
-                        raw, conf, blank = c_raw, float(c_conf), False
-                    elif not raw:
+                    else:
                         blank = False
-                elif not raw:
-                    blank = True
+            else:
+                need_crop_read = (
+                    not raw
+                    or (role == "studentId" and (conf < 0.90 or not _is_student_id_text(raw)))
+                )
+                if need_crop_read:
+                    has_ink = _cell_has_ink(crop, min_pixels=14, is_score=False)
+                    if has_ink:
+                        read_crop = crop
+                        if read_crop.shape[0] < 38:
+                            read_crop = cv2.resize(read_crop, None, fx=2.2, fy=2.2, interpolation=cv2.INTER_CUBIC)
+                        c_raw, c_conf = recognize(read_crop, numeric=False)
+                        c_raw = c_raw.strip()
+                        if not raw and c_raw:
+                            raw, conf, blank = c_raw, float(c_conf), False
+                        elif role == "studentId" and _is_student_id_text(c_raw) and (not _is_student_id_text(raw) or c_conf > conf):
+                            raw, conf, blank = c_raw, float(c_conf), False
+                        elif not raw:
+                            blank = False
+                    elif not raw:
+                        blank = True
 
             # Clean stray leading/trailing punctuation on numeric IDs (e.g. "−48944492" -> "48944492")
             if role == "studentId" and raw:

@@ -960,7 +960,7 @@ app.patch(
       const val = body.value ?? null;
       raw = val === null || val.trim() === "" ? null : normalizeGrade(val);
       if (val !== null && val.trim() !== "" && raw === null)
-        throw new HttpError(400, "Điểm phải nằm trong khoảng 0–10.");
+        throw new HttpError(400, "Điểm phải nằm trong khoảng 0–10 hoặc Đ / CĐ.");
       updateExpected = !latestRev;
     }
     if (latestRev) {
@@ -1995,17 +1995,15 @@ app.get(
       { label: "STT", required: true, width: 7 },
       { label: "Mã học sinh", required: true, width: 15 },
       { label: "Họ và tên học sinh", required: false, width: 26 },
-      { label: "Ngày sinh", required: true, width: 14 },
-      { label: "ĐĐGtx 1", required: true, width: 9.5 },
-      { label: "ĐĐGtx 2", required: true, width: 9.5 },
-      { label: "ĐĐGtx 3", required: true, width: 9.5 },
-      { label: "ĐĐGtx 4", required: true, width: 9.5 },
-      { label: "ĐĐGgk", required: true, width: 9.5 },
-      { label: "ĐĐGck", required: true, width: 9.5 },
-      { label: "ĐTB mhkI", required: true, width: 10 },
-      { label: "ĐTB mhkII", required: true, width: 10 },
-      { label: "ĐTB mcn", required: true, width: 10 },
-      { label: "Đánh giá lại", required: true, width: 12 },
+      { label: "Ngày sinh", required: false, width: 14 },
+      { label: "Email", required: false, width: 26 },
+      { label: "ĐĐGtx 1", required: false, width: 10 },
+      { label: "ĐĐGtx 2", required: false, width: 10 },
+      { label: "ĐĐGtx 3", required: false, width: 10 },
+      { label: "ĐĐGtx 4", required: false, width: 10 },
+      { label: "ĐĐGgk", required: false, width: 10 },
+      { label: "ĐĐGck", required: false, width: 10 },
+      { label: "ĐTB mhk", required: false, width: 10 },
     ];
     ws.columns = headerDefs.map((h) => ({ width: h.width }));
     const totalCols = headerDefs.length;
@@ -2044,13 +2042,13 @@ app.get(
     });
 
     const sample: (string | number | null)[][] = [
-      [1, "312023001", "Nguyễn Văn An", "15/01/2009", 7.5, 8.25, 6.75, 9, 7.8, 8.15, 8.3, 7.96, 8.1, null],
-      [2, "312023002", "Trần Thị Bình", "22/03/2009", 6.8, null, 7.5, 8.25, 6.9, 7.4, 7.65, 7.36, 7.5, null],
-      [3, "312023003", "Lê Hoàng Cường", "05/10/2009", 8.5, 8.75, 9, 6.5, 8.8, 9.1, 9.25, 9.01, 9.2, null],
-      [4, "312023004", "Phạm Minh Dũng", "08/04/2009", 5.5, 6.25, 7, 7.75, 5.8, 6.15, 6.4, 6.23, 6.4, null],
-      [5, "312023005", "Võ Ngọc Giang", "19/11/2009", 7.25, 7.5, 8, 9.75, 7.4, 7.6, 7.85, 7.62, 7.7, null],
+      [1, "4861145291", "Nguyễn Hà Khánh An", "25/08/2015", "", null, null, null, null, null, null, null],
+      [2, "4861115272", "Nguyễn Lê Hoài An", "01/04/2015", "", null, null, null, null, null, null, null],
+      [3, "4826216610", "Trương Tuấn Anh", "12/05/2015", "", null, null, null, null, null, null, null],
+      [4, "4861146418", "Vi Thị Quỳnh Anh", "19/12/2015", "", null, null, null, null, null, null, null],
+      [5, "4847029990", "Nguyễn Phạm Văn Bảo", "25/02/2015", "", null, null, null, null, null, null, null],
     ];
-    const templateRowCount = 30; // 5 sample rows + 25 pre-bordered blank rows ready to fill & print
+    const templateRowCount = 30; // 5 sample rows (blank scores) + 25 pre-bordered blank rows ready to fill & print
     for (let rIdx = 0; rIdx < templateRowCount; rIdx++) {
       const rowNum = rIdx + 2;
       const values = sample[rIdx] ?? Array(totalCols).fill(null);
@@ -2062,14 +2060,14 @@ app.get(
         const cell = row.getCell(colNum);
         cell.value = values[cIdx];
         cell.font = { name: "Arial", size: 11, color: { argb: "FF000000" } };
-        if (colNum === 3) {
+        if (colNum === 3 || colNum === 5) {
           cell.alignment = { vertical: "middle", horizontal: "left", indent: 1 };
         } else {
           cell.alignment = { vertical: "middle", horizontal: "center" };
         }
-        if (colNum === 2 || colNum === 4) {
+        if (colNum === 2 || colNum === 4 || colNum === 5) {
           cell.numFmt = "@";
-        } else if (colNum >= 5) {
+        } else if (colNum >= 6) {
           cell.numFmt = "0.##";
         }
         cell.border = {
@@ -2085,16 +2083,16 @@ app.get(
     const guide = wb.addWorksheet("Huong_Dan");
     guide.columns = [{ width: 115 }];
     [
-      "HƯỚNG DẪN NHẬP & IN BẢNG ĐIỂM SCOREHUB (MẪU CHUẨN OCR 14 CỘT)",
+      "HƯỚNG DẪN NHẬP & IN BẢNG ĐIỂM SCOREHUB (MẪU CHUẨN NHẬP ĐIỂM HỌC KỲ)",
       "",
-      "1. Chỉ nhập dữ liệu ở sheet Bang_Diem_Mau. Dòng 1 luôn là dòng tiêu đề duy nhất (không gộp ô, không thêm dòng tiêu đề phụ phía trên).",
-      "2. Các cột đánh dấu * đỏ là BẮT BUỘC: STT, Mã học sinh (dạng số hoặc mã chuẩn có số như 312023001 / HS1001), Ngày sinh (DD/MM/YYYY) và các cột điểm.",
-      "3. Form chuẩn 14 cột dùng chung được cho cả bảng điểm Học kỳ (để trống ĐTB mhkII, ĐTB mcn, Đánh giá lại) lẫn Cả năm. Đã kẻ sẵn 30 hàng viền đen để bạn nhập và in trực tiếp.",
-      "4. Cột Mã học sinh và Ngày sinh đã định dạng Text (@) để không bị lỗi hiển thị số khoa học hay đảo tháng/ngày trong Excel.",
-      "5. Đã cài sẵn cấu hình in khổ ngang A4 (Landscape, Fit 1 trang rộng, tự lặp dòng tiêu đề sang trang 2) cùng khung viền đen chuẩn giúp OCR nhận diện chính xác khi in ra giấy và chụp ảnh.",
-      "6. Khi in ra giấy để viết điểm và chụp ảnh: giữ nguyên khung viền đen, viết số rõ ràng nằm gọn trong ô (7.5 hoặc 7,5), chụp thẳng từ trên xuống thấy đủ 4 cạnh bảng.",
-      "7. Nếu bạn thêm hàng mới quá 30 hàng, nhớ kẻ viền đen đầy đủ cho hàng mới để OCR cắt lưới chính xác.",
-      "8. Tên lớp mặc định lấy theo tên sheet; bạn có thể đổi tên sheet hoặc sửa tên lớp ngay khi tải lên ScoreHub.",
+      "1. Chỉ nhập dữ liệu ở sheet Bang_Diem_Mau. Dòng 1 là dòng tiêu đề cột (không cần điền sẵn điểm nếu bạn muốn nhập điểm bằng ảnh OCR).",
+      "2. CHỈ CÓ 2 CỘT ĐÁNH DẤU * ĐỎ LÀ BẮT BUỘC: STT và Mã học sinh (đảm bảo ghép đúng từng học sinh khi quét ảnh).",
+      "3. Các cột Họ và tên học sinh, Ngày sinh, Email và các cột điểm (ĐĐGtx 1..4, ĐĐGgk, ĐĐGck, ĐTB mhk) đều KHÔNG bắt buộc.",
+      "4. Cột Email mặc định để trống — có thể điền sẵn để gửi thông báo bảng điểm cho phụ huynh/học sinh hoặc bổ sung sau trên web.",
+      "5. Hệ thống hỗ trợ cả điểm số (0–10, viết 7.5 hoặc 7,5) lẫn điểm nhận xét chữ (Đ / CĐ cho môn HĐTN). Nếu 1 ô trên ảnh có 2 con điểm (VD 4,2 và 7,5), OCR sẽ tự chọn điểm cao hơn.",
+      "6. Khi quét ảnh nhập điểm: hệ thống tự khớp đúng cột hiện có trong Excel và chỉ điền những hàng/ô có điểm, ô trống vẫn giữ nguyên trống.",
+      "7. Cột Mã học sinh, Ngày sinh và Email đã định dạng Text (@) để không bị lỗi số khoa học hay đảo ngày/tháng trong Excel.",
+      "8. Bạn cũng có thể tải lên trực tiếp file Sổ điểm bộ môn xuất từ hệ thống nhà trường (có sheet Bia / Huong Dan và ô gộp ĐĐGtx) — ScoreHub sẽ tự tách cột và bỏ qua sheet bìa.",
     ].forEach((text, i) => {
       const row = guide.addRow([text]);
       if (i === 0) row.font = { name: "Arial", bold: true, size: 13, color: { argb: "FF14532D" } };
@@ -2535,7 +2533,7 @@ const gradeInput = z
   .union([z.string().max(30), z.null()])
   .refine(
     (v) => v === null || normalizeGrade(v) !== null,
-    "Điểm phải nằm trong khoảng 0–10.",
+    "Điểm phải nằm trong khoảng 0–10 hoặc Đ / CĐ.",
   );
 
 app.post(
@@ -2714,10 +2712,11 @@ function getEffectiveClassColumns(
   for (const s of students) {
     if (!s.extraFields) continue;
     for (const [k, v] of Object.entries(s.extraFields)) {
-      if (k === "Email" || k === "SĐT") continue;
+      if (k === "SĐT") continue;
       if (v !== null && v !== undefined && String(v).trim() !== "") extraKeys.add(k);
     }
   }
+  extraKeys.add("Email");
   for (const k of extraKeys) {
     cols.push({ key: `__extra_${k}`, label: k, kind: "meta" });
   }
@@ -3260,11 +3259,13 @@ app.post(
       text: `Đã xác nhận lưu bảng điểm cuối lớp ${cls.name}.`,
     }).catch(() => {});
 
-    // Collect all students with at least one score < 5 across the whole gradebook
+    // Collect all students with at least one score < 5 or CĐ across the whole gradebook
     const lowStudents = cls.students.filter((s) =>
       s.cells.some((c) => {
-        const num = parseNumericScore(c.finalGrade ?? c.expectedValue);
-        return num !== null && num < 5;
+        const raw = c.finalGrade ?? c.expectedValue;
+        const num = parseNumericScore(raw);
+        if (num !== null) return num < 5;
+        return String(raw ?? "").trim().toUpperCase() === "CĐ";
       }),
     );
     const lowWithEmail = lowStudents.filter((s) =>

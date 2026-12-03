@@ -31,10 +31,19 @@ export function reportColumnRole(label: string): string | null {
   return null;
 }
 
+export function isLetterGrade(input: unknown): boolean {
+  const s = String(input ?? "").trim().toUpperCase();
+  return s === "Đ" || s === "CĐ";
+}
+
 export function normalizeGrade(input: unknown): string | null {
   if (input === null || input === undefined || String(input).trim() === "")
     return null;
-  const text = String(input).trim().replace(",", ".");
+  const raw = String(input).trim();
+  const folded = fold(raw).replace(/[^a-z0-9.,]/g, "");
+  if (folded === "d" || folded === "dat") return "Đ";
+  if (folded === "cd" || folded === "chuadat") return "CĐ";
+  const text = raw.replace(",", ".");
   if (!/^\d+(\.\d+)?$/.test(text)) return null;
   try {
     const n = new Decimal(text);
@@ -42,6 +51,27 @@ export function normalizeGrade(input: unknown): string | null {
   } catch {
     return null;
   }
+}
+
+export function pickHighestGrade(input: unknown): string | null {
+  const direct = normalizeGrade(input);
+  if (direct !== null) return direct;
+  const raw = String(input ?? "").trim();
+  if (!raw) return null;
+  const tokens = raw
+    .replace(/[+/;|]/g, " ")
+    .split(/\s+/)
+    .map((t) => normalizeGrade(t))
+    .filter((v): v is string => v !== null);
+  if (!tokens.length) return null;
+  const numeric = tokens
+    .filter((v) => !isLetterGrade(v))
+    .map((v) => ({ raw: v, n: new Decimal(v) }));
+  if (numeric.length) {
+    numeric.sort((a, b) => b.n.comparedTo(a.n));
+    return numeric[0].raw;
+  }
+  return tokens.includes("Đ") ? "Đ" : tokens[0];
 }
 
 export function normalizeIdentifier(input: unknown): string {

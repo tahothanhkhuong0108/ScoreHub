@@ -293,9 +293,16 @@ export function EmailAlertModal({
         numeric: parseNum(raw),
       };
     });
-    const lowCols = scoreRows.filter((r) => r.numeric !== null && r.numeric < 5);
+    const lowCols = scoreRows.filter(
+      (r) =>
+        (r.numeric !== null && r.numeric < 5) ||
+        String(r.raw ?? "").trim().toUpperCase() === "CĐ",
+    );
     const lowSummary = lowCols
-      .map((c) => `${c.label} (${c.numeric!.toLocaleString("vi-VN")})`)
+      .map(
+        (c) =>
+          `${c.label} (${c.numeric !== null ? c.numeric.toLocaleString("vi-VN") : c.raw})`,
+      )
       .join(", ");
     const lopRaw = s.homeroom || cls.name;
     const monVaLop = [subjText ? `môn ${subjText}` : "", formatClassLabel(lopRaw)]
@@ -801,7 +808,10 @@ export function EmailAlertModal({
                           <div className="email-low-pills">
                             {preview.lowCols.map((c) => (
                               <span key={c.key}>
-                                {c.label}: {c.numeric!.toLocaleString("vi-VN")} điểm
+                                {c.label}:{" "}
+                                {c.numeric !== null
+                                  ? `${c.numeric.toLocaleString("vi-VN")} điểm`
+                                  : c.raw}
                               </span>
                             ))}
                           </div>
@@ -822,12 +832,15 @@ export function EmailAlertModal({
                           </thead>
                           <tbody>
                             {preview.scoreRows.map((r) => {
-                              const isLow = r.numeric !== null && r.numeric < 5;
+                              const upperRaw = String(r.raw ?? "").trim().toUpperCase();
+                              const isLetterFail = upperRaw === "CĐ";
+                              const isLetterPass = upperRaw === "Đ";
+                              const isLow = (r.numeric !== null && r.numeric < 5) || isLetterFail;
                               const isMid =
                                 r.numeric !== null &&
                                 r.numeric >= 5 &&
                                 r.numeric < 8;
-                              const isHigh = r.numeric !== null && r.numeric >= 8;
+                              const isHigh = (r.numeric !== null && r.numeric >= 8) || isLetterPass;
                               return (
                                 <tr
                                   key={r.key}
@@ -845,13 +858,17 @@ export function EmailAlertModal({
                                     <span
                                       className={`score-status-pill ${isLow ? "low" : isMid ? "mid" : isHigh ? "high" : "ungraded"}`}
                                     >
-                                      {isLow
-                                        ? "Dưới 5 · Cần cải thiện"
-                                        : isMid
-                                          ? "Đạt (5 – < 8)"
-                                          : isHigh
-                                            ? "Tốt (≥ 8)"
-                                            : "Chưa có điểm"}
+                                      {isLetterFail
+                                        ? "Chưa đạt (CĐ) · Cần cải thiện"
+                                        : isLetterPass
+                                          ? "Đạt (Đ)"
+                                          : isLow
+                                            ? "Dưới 5 · Cần cải thiện"
+                                            : isMid
+                                              ? "Đạt (5 – < 8)"
+                                              : isHigh
+                                                ? "Tốt (≥ 8)"
+                                                : "Chưa có điểm"}
                                     </span>
                                   </td>
                                 </tr>

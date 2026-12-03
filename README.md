@@ -1,9 +1,9 @@
 # ScoreHub — Hệ thống Nhận diện & Đối chiếu Bảng điểm AI
 
-ScoreHub ứng dụng trí tuệ nhân tạo (OCR cục bộ tốc độ cao) giúp giáo viên và nhà trường:
-- **Nhập điểm tự động từ ảnh** cho bảng Excel trống hoặc **Đối chiếu bảng điểm viết tay & Excel** đồng bộ mọi cột (`STT`, `Mã học sinh`, `Họ và tên`, `Ngày sinh`, các cột điểm).
-- **Gợi ý sửa nhanh (`Ảnh: ...`)** cho mọi ô lệch, bổ sung tự động cột/hàng còn thiếu, xem **ảnh bằng chứng cắt sát từng hàng** & chế độ **Song song**.
-- **Biểu đồ thông minh** phân tích phổ điểm (`< 5`, `5 – < 8`, `≥ 8`) và **Xuất Excel 1 bản điện tử hoàn chỉnh**.
+ScoreHub ứng dụng trí tuệ nhân tạo (**100% OCR AI cục bộ miễn phí qua ONNX Runtime**, gồm tổ hợp `PP-OCRv5 Server`, `PP-OCRv6 Medium/Small`, `MNIST-12`) giúp giáo viên và nhà trường:
+- **Nhập điểm tự động từ ảnh** vào bảng điểm trống (chỉ lấy cột khớp với Excel & hàng/ô có điểm, ô trống giữ nguyên; trường hợp **1 ô có 2 con điểm** như `4,2` và `7,5` sẽ tự động lấy điểm cao hơn) và hỗ trợ **Đối chiếu điểm** khi cần rà soát.
+- **Chuẩn hóa bảng điểm chính thức**: Chỉ bắt buộc 2 cột **`STT *`** và **`Mã học sinh *`**, tự động có cột **`Email`** mặc định (không bắt buộc), hỗ trợ cả điểm số (`0–10`) lẫn điểm nhận xét (`Đ` / `CĐ`).
+- **Biểu đồ thông minh**, **Xác nhận lưu bảng điểm** kèm **Gửi email tự động qua Google SMTP** cho học sinh dưới 5 điểm và **Xuất Excel hoàn chỉnh**.
 
 ---
 
@@ -69,15 +69,36 @@ Sau khi chạy xong:
 
 ---
 
-## 3. Dữ liệu MongoDB & Bộ test mẫu đi kèm
+## 3. Dữ liệu MongoDB, Reset sạch trên máy khác & Bộ mẫu chính thức
 
-- **Bản sao lưu đầy đủ MongoDB (`backend/db-backup/`)**:
-  - Đã đóng gói toàn bộ collections (`users`, `classes`, `students`, `score_cells`, `pages`, `page_variants`, `ocr_revisions`, `reviews`, `assets`, `class_versions`, `jobs`, `activities`, `import_batches`…) cùng toàn bộ tệp gốc trong `backend/db-backup/files/`.
-  - Khôi phục lại bất cứ lúc nào: `npm run db:restore`
-  - Xuất bản sao lưu mới từ MongoDB hiện tại: `npm run db:export`
-- **Bộ test mẫu (`backend/data/Mẫu import web/`)**:
-  - Gồm 5 bộ dữ liệu chuẩn (`Lớp 1_6` → `Lớp 5_6`) gồm file Excel + ảnh chụp đã căn chuẩn ngang.
-  - Xem kịch bản kiểm thử chi tiết từng lớp tại `DEMO_TEST_SCENARIOS.md`.
+### 3.1. Reset sạch toàn bộ dữ liệu cũ & đẩy 3 lớp chính thức lên máy mới / máy khác
+
+Khi chuyển sang máy khác hoặc muốn **xóa toàn bộ dữ liệu lớp cũ** để tránh gây lỗi và nạp lại sạch **3 lớp chính thức có ảnh** (`Lớp 6/5 - Toán`, `Lớp 6/6 - Toán`, `Lớp 8/4 - Toán` — điểm trống 100%, có sẵn cột `Email` mặc định):
+
+```powershell
+# Cách 1 (Khuyên dùng — khôi phục nguyên trạng 2 tài khoản + 3 lớp chính thức sạch từ backup):
+npm run db:restore
+
+# Cách 2 (Chủ động xóa sạch mọi lớp cũ, dọn storage rác & nạp lại 3 lớp chính thức từ file Excel gốc):
+npm run db:reset-official
+```
+
+> **Lưu ý khi dùng `npm run db:reset-official` trên máy khác:**
+> 1. Lệnh này **giữ nguyên toàn bộ tài khoản (`users`) và cấu hình SMTP/mật khẩu** (nếu máy mới chưa có tài khoản nào, hãy chạy `npm run db:restore` trước 1 lần để có sẵn 2 tài khoản `admin` & `lephuong2026`, rồi mới chạy `npm run db:reset-official`).
+> 2. Tự động xóa toàn bộ lớp/điểm/ảnh cũ, drop collection thừa `class_versions`, dọn sạch `backend/storage/{uploads,derived}`, làm mới `backend/data/Mẫu import web/` và nạp sạch 3 lớp chính thức trống điểm.
+> 3. Nếu muốn chỉ định tài khoản nhận lớp khác mặc định (`lephuong2026`):
+>    ```powershell
+>    npm run db:reset-official -- --username ten_tai_khoan
+>    ```
+> 4. Sau khi reset xong, nếu muốn đóng gói lại bản sao lưu mới vào `backend/db-backup/` để chuyển sang máy tiếp theo, chạy:
+>    ```powershell
+>    npm run db:export
+>    ```
+
+### 3.2. Bộ mẫu chính thức đi kèm (`backend/data/Mẫu import web/`)
+
+- Gồm **3 bộ dữ liệu chính thức có ảnh** (`Lớp 6_5 - Toán`, `Lớp 6_6 - Toán`, `Lớp 8_4 - Toán`) — mỗi thư mục chứa file Excel chuẩn (chỉ đánh dấu `*` đỏ ở `STT` và `Mã học sinh`, có cột `Email` mặc định, toàn bộ ô điểm trống) cùng các ảnh chụp sổ điểm tương ứng để kiểm thử nhập điểm OCR.
+- Tải file mẫu Excel trống ngay trên web tại endpoint `/api/templates/class-excel`.
 
 ---
 
@@ -120,5 +141,6 @@ npx vercel --prod --yes
 | `npm start --workspace backend` | Chỉ chạy Backend API (`:3001`) |
 | `npm run build` | Build cả Frontend và Backend |
 | `npm run db:restore` | Khôi phục lại toàn bộ MongoDB từ `backend/db-backup/` |
+| `npm run db:reset-official` | Xóa sạch dữ liệu lớp cũ, giữ nguyên tài khoản & nạp lại 3 lớp chính thức trống điểm |
 | `npm run db:export` | Đóng gói lại dữ liệu MongoDB hiện tại vào `backend/db-backup/` |
 | `npm run ocr:setup` | Cài lại Python `.venv` và tải model OCR offline |

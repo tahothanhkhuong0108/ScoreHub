@@ -51,6 +51,8 @@ export type DraftSheet = {
   id: string;
   name: string;
   className: string;
+  subject?: string;
+  term?: string;
   group: string;
   workbookId: string;
   workbookName: string;
@@ -140,45 +142,88 @@ export async function parseWorkbook(
   if (workbook.worksheets.length > 100)
     throw new Error("Một workbook được nhập tối đa 100 sheet.");
   const sheets: DraftSheet[] = [];
+  const skippedSheetErrors: string[] = [];
   for (const sheet of workbook.worksheets) {
-    if (/huong\s*_?\s*dan|instruction/i.test(fold(sheet.name))) continue;
+    const foldedSheetName = fold(sheet.name).replace(/\s+/g, " ").trim();
+    if (
+      /^(?:huong\s*_?\s*dan|instruction|bia|bia\s*lot|cover|muc\s*luc|tong\s*hop)$/.test(
+        foldedSheetName,
+      ) ||
+      /huong\s*_?\s*dan|instruction/i.test(foldedSheetName)
+    )
+      continue;
     let headerRow = 0,
       idColumn = 0,
-      identifierLabel = "MSSV",
-      fallbackHeaderRow = 0;
+      sttHeaderCol = 0,
+      identifierLabel = "Mã học sinh";
     for (let r = 1; r <= Math.min(sheet.rowCount, 30); r++) {
-      let hasStt = false;
+      let rowIdCol = 0,
+        rowIdLabel = "Mã học sinh",
+        rowSttCol = 0;
       sheet.getRow(r).eachCell((cell, col) => {
         const label = cleanHeaderLabel(cellText(cell));
         const t = normalizeHeaderKey(label);
         if (
-          ["mssv", "mahs", "mahocsinh", "masinhvien", "mssinhvien", "msv", "masv", "masohs", "masosv"].includes(
-            t,
-          ) &&
-          !headerRow
+          [
+            "mssv",
+            "mshs",
+            "mahs",
+            "mahocsinh",
+            "masinhvien",
+            "mssinhvien",
+            "msv",
+            "masv",
+            "masohs",
+            "masosv",
+          ].includes(t) &&
+          !rowIdCol
         ) {
-          headerRow = r;
-          idColumn = col;
-          identifierLabel = label || "MSSV";
+          rowIdCol = col;
+          rowIdLabel = label || "Mã học sinh";
         }
-        if (["stt", "sott", "sothutu"].includes(t)) hasStt = true;
+        if (["stt", "sott", "sothutu"].includes(t) && !rowSttCol) {
+          rowSttCol = col;
+        }
       });
-      if (headerRow) break;
-      // Strict requirement: must have STT or MSSV/Mã học sinh on the header row.
-      if (!fallbackHeaderRow && hasStt) fallbackHeaderRow = r;
-    }
-    if (!headerRow && fallbackHeaderRow) {
-      headerRow = fallbackHeaderRow;
-      identifierLabel = "STT";
+      if (rowIdCol && rowSttCol) {
+        headerRow = r;
+        idColumn = rowIdCol;
+        sttHeaderCol = rowSttCol;
+        identifierLabel = rowIdLabel;
+        break;
+      }
+      if (!headerRow && (rowIdCol || rowSttCol)) {
+        headerRow = r;
+        idColumn = rowIdCol;
+        sttHeaderCol = rowSttCol;
+        identifierLabel = rowIdCol ? rowIdLabel : "STT";
+      }
     }
     if (!headerRow) {
-      const hasAnyContent = sheet.actualRowCount > 0;
-      if (hasAnyContent) {
-        throw new Error(
-          `Sheet "${sheet.name}": không tìm thấy cột bắt buộc STT hoặc MSSV / Mã học sinh. Hãy dùng file Excel mẫu có đánh dấu * đỏ.`,
+      if (sheet.actualRowCount > 0) {
+        skippedSheetErrors.push(
+          `Sheet "${sheet.name}": không tìm thấy đủ 2 cột bắt buộc STT và Mã học sinh / MSSV.`,
         );
       }
       continue;
+    }
+    // Extract class/subject/term banner metadata from rows above headerRow (e.g. "LỚP: 6/5 | Môn: Toán | HỌC KỲ I")
+    let detectedClassLabel = "";
+    let detectedSubject = "";
+    let detectedTerm = "";
+    for (let r = 1; r < headerRow; r++) {
+      const seenBanner = new Set<string>();
+      sheet.getRow(r).eachCell((cell) => {
+        const txt = cellText(cell).replace(/\s+/g, " ").trim();
+        if (!txt || seenBanner.has(txt)) return;
+        seenBanner.add(txt);
+        const mClass = txt.match(/^(?:lớp|lop)\s*[:：]\s*(.+)$/i);
+        if (mClass && !detectedClassLabel) detectedClassLabel = mClass[1].trim();
+        const mSubj = txt.match(/^(?:môn|mon(?:\s*học)?)\s*[:：]\s*(.+)$/i);
+        if (mSubj && !detectedSubject) detectedSubject = mSubj[1].trim();
+        if (/^(?:học\s*kỳ|hoc\s*ky|hk)\b/i.test(txt) && !detectedTerm)
+          detectedTerm = txt.trim();
+      });
     }
     const headers: { index: number; label: string }[] = [];
     const headerCells = sheet.getRow(headerRow);
@@ -265,6 +310,18 @@ export async function parseWorkbook(
             prev.label = "Họ và tên lót";
           }
           headers.push({ index, label: "Tên" });
+        } else if (
+          masterLabel &&
+          /diem|ddg|dtb|danh gia|kiem tra|giua ky|cuoi ky/.test(fold(masterLabel))
+        ) {
+          // Single-row horizontal merge for repeated score sub-columns (e.g. ĐĐGtx spanning C5..C8 -> ĐĐGtx 1..4)
+          const masterCol = Number(master.col);
+          const offset = index - masterCol + 1;
+          const prev = headers.find((h) => h.index === masterCol);
+          if (prev && prev.label === masterLabel) {
+            prev.label = `${masterLabel} 1`;
+          }
+          headers.push({ index, label: `${masterLabel} ${offset}` });
         }
       }
     }
@@ -289,12 +346,14 @@ export async function parseWorkbook(
       /so.*to/.test(fold(h.label)),
     )?.index;
     const nonScoreKnown = new Set<number>([
-      idColumn,
+      ...(idColumn ? [idColumn] : []),
       ...nameColumns,
       ...(homeCol ? [homeCol] : []),
       ...(birthCol ? [birthCol] : []),
       ...(sheetCountCol ? [sheetCountCol] : []),
-      ...headers.filter((h) => /^stt$/i.test(fold(h.label))).map((h) => h.index),
+      ...headers
+        .filter((h) => ["stt", "sott", "sothutu"].includes(normalizeHeaderKey(h.label)))
+        .map((h) => h.index),
     ]);
     const isNumericScoreCol = (colIdx: number) => {
       const hLabel = fold(headers.find((h) => h.index === colIdx)?.label ?? "");
@@ -321,17 +380,19 @@ export async function parseWorkbook(
         sourceColumn: h.index,
       }));
     const scoreCols = new Set(columns.map((c) => c.sourceColumn));
-    const sttCol = headers.find((h) =>
-      ["stt", "sott", "sothutu"].includes(normalizeHeaderKey(h.label)),
-    )?.index;
-    const requireBirthDate = group !== "DIEMMOI";
+    const sttCol =
+      headers.find((h) =>
+        ["stt", "sott", "sothutu"].includes(normalizeHeaderKey(h.label)),
+      )?.index ?? (sttHeaderCol || undefined);
+    // Only STT and Mã học sinh / MSSV are required (Ngày sinh, Họ tên, Email, và cột điểm đều không bắt buộc).
+    const allowAutoStt =
+      group === "BANGDIEM" || group === "DIEMMOI" || group === "Ảnh test THPT";
     const missingRequired: string[] = [];
-    if (!idColumn && !sttCol) missingRequired.push("STT hoặc MSSV / Mã học sinh");
-    if (requireBirthDate && !birthCol) missingRequired.push("Ngày sinh");
-    if (!columns.length) missingRequired.push("ít nhất 1 cột điểm");
+    if (!sttCol && !allowAutoStt) missingRequired.push("STT");
+    if (!idColumn) missingRequired.push("Mã học sinh / MSSV");
     if (missingRequired.length) {
       throw new Error(
-        `Sheet "${sheet.name}": thiếu cột bắt buộc (${missingRequired.join(", ")}). Hãy kiểm tra lại theo file Excel mẫu có đánh dấu * đỏ.`,
+        `Sheet "${sheet.name}": thiếu cột bắt buộc (${missingRequired.join(", ")}). Chỉ cần đảm bảo có đủ 2 cột STT và Mã học sinh (đánh dấu * đỏ trong file mẫu).`,
       );
     }
     const excelColumns: DraftExcelColumn[] = headers.map((h) => ({
@@ -347,9 +408,36 @@ export async function parseWorkbook(
               : "meta",
       sourceColumn: h.index,
     }));
-    const metaCols = excelColumns.filter((c) => c.kind === "meta");
+    // Always include a default optional Email column right before the first score column if not already in the sheet.
+    const hasEmailCol = excelColumns.some((c) => /e-?mail/i.test(fold(c.label)));
+    if (!hasEmailCol) {
+      const firstScoreIdx = excelColumns.findIndex((c) => c.kind === "score");
+      const emailCol: DraftExcelColumn = {
+        key: "__meta_email",
+        label: "Email",
+        kind: "meta",
+        sourceColumn: 0,
+      };
+      if (firstScoreIdx >= 0) {
+        excelColumns.splice(firstScoreIdx, 0, emailCol);
+      } else {
+        excelColumns.push(emailCol);
+      }
+    }
+    const metaCols = excelColumns.filter((c) => c.kind === "meta" && c.sourceColumn > 0);
     const rows: ImportedRow[] = [],
       seen = new Set<string>();
+    const isFooterSummaryRow = (cellsText: string[]) => {
+      const joined = fold(cellsText.join(" ")).replace(/\s+/g, " ").trim();
+      if (!joined) return false;
+      return (
+        /so\s*hoc\s*sinh\s*dat|ty\s*le\s*%|tong\s*so\s*hoc\s*sinh|giao\s*vien\s*bo\s*mon|ky\s*ten/.test(
+          joined,
+        ) ||
+        /^-\s*(tot|kha|dat|chua\s*dat)\b/.test(joined) ||
+        /\bsl\s*:\s*\d/.test(joined)
+      );
+    };
     for (let r = dataStartRow; r <= Math.min(sheet.rowCount, 10001); r++) {
       const row = sheet.getRow(r);
       const rawIdCell = idColumn ? cellText(row.getCell(idColumn)).trim() : "";
@@ -359,43 +447,38 @@ export async function parseWorkbook(
         .join(" ")
         .trim();
       const rawBirth = birthCol ? cellText(row.getCell(birthCol)).trim() : "";
+      const rowPreviewTexts: string[] = [];
+      for (let c = 1; c <= Math.min(sheet.columnCount, 12); c++) {
+        const t = cellText(row.getCell(c)).trim();
+        if (t) rowPreviewTexts.push(t);
+      }
+      if (!rowPreviewTexts.length) continue;
+      if (!/^\d+$/.test(rawSttCell) && isFooterSummaryRow(rowPreviewTexts)) {
+        break;
+      }
       const hasAnyScore = columns.some(
         (col) => col.sourceColumn ? cellText(row.getCell(col.sourceColumn)).trim() !== "" : false,
       );
-      // Skip completely empty trailing rows or signature/note footers with no ID, STT, birth date, or score
-      if (!rawIdCell && !rawSttCell && !rawBirth && !hasAnyScore) {
+      // Skip completely empty trailing rows or signature/note footers with no ID, STT, name, birth date, or score
+      if (!rawIdCell && !rawSttCell && !fullName && !rawBirth && !hasAnyScore) {
         continue;
       }
-      let externalId = idColumn ? normalizeIdentifier(rawIdCell) : "";
-      if (idColumn) {
-        if (!externalId) {
-          if (sttCol && /^\d+$/.test(rawSttCell)) {
-            externalId = String(Number(rawSttCell));
-          } else {
-            throw new Error(
-              `Sheet "${sheet.name}" dòng ${r}: thiếu mã học sinh / MSSV bắt buộc.`,
-            );
-          }
-        } else if (
-          requireBirthDate
-            ? !/^\d+$/.test(externalId) && !/^[a-z]{1,4}\d+$/i.test(externalId)
-            : !/\d/.test(externalId)
-        ) {
-          throw new Error(
-            `Sheet "${sheet.name}" dòng ${r}: mã học sinh / MSSV "${rawIdCell}" không hợp lệ (bắt buộc dạng số).`,
-          );
-        }
-      } else {
-        if (!/^\d+$/.test(rawSttCell)) {
-          throw new Error(
-            `Sheet "${sheet.name}" dòng ${r}: thiếu STT số hợp lệ bắt buộc.`,
-          );
-        }
-        externalId = String(Number(rawSttCell));
-      }
-      if (requireBirthDate && !rawBirth) {
+      if (sttCol && !/^\d+$/.test(rawSttCell)) {
+        // Ignore trailing notes/signatures below student rows
+        if (!rawIdCell && rows.length > 0) continue;
         throw new Error(
-          `Sheet "${sheet.name}" dòng ${r} (${externalId}): thiếu Ngày sinh bắt buộc.`,
+          `Sheet "${sheet.name}" dòng ${r}: thiếu STT dạng số hợp lệ (cột bắt buộc).`,
+        );
+      }
+      const externalId = normalizeIdentifier(rawIdCell);
+      if (!externalId) {
+        throw new Error(
+          `Sheet "${sheet.name}" dòng ${r}: thiếu Mã học sinh / MSSV bắt buộc.`,
+        );
+      }
+      if (!/\d/.test(externalId)) {
+        throw new Error(
+          `Sheet "${sheet.name}" dòng ${r}: Mã học sinh / MSSV "${rawIdCell}" không hợp lệ (cần chứa chữ số).`,
         );
       }
       if (seen.has(externalId))
@@ -421,7 +504,10 @@ export async function parseWorkbook(
       const extraFields: Record<string, string | number | null> = {};
       for (const col of metaCols) {
         const val = cellText(row.getCell(col.sourceColumn));
-        if (val !== "") extraFields[col.label] = val;
+        if (val !== "") {
+          const isEmail = /e-?mail/i.test(fold(col.label));
+          extraFields[isEmail ? "Email" : col.label] = val;
+        }
       }
       rows.push({
         externalId,
@@ -433,15 +519,20 @@ export async function parseWorkbook(
         homeroom: homeCol ? cellText(row.getCell(homeCol)) : "",
         birthDate: birthCol ? cellText(row.getCell(birthCol)) : "",
         sheetCount: parsedSheetCount,
-        ordinal: rows.length + 1,
+        ordinal: /^\d+$/.test(rawSttCell) ? Number(rawSttCell) : rows.length + 1,
         extraFields,
         values,
       });
     }
+    const friendlyClassName = detectedClassLabel
+      ? `${/^lớp\b/i.test(detectedClassLabel) ? detectedClassLabel : `Lớp ${detectedClassLabel}`}${detectedSubject ? ` - ${detectedSubject}` : ""}`
+      : sheet.name;
     sheets.push({
       id: randomUUID(),
       name: sheet.name,
-      className: sheet.name,
+      className: friendlyClassName,
+      subject: detectedSubject,
+      term: detectedTerm,
       group,
       workbookId: asset.id,
       workbookName: asset.originalName,
@@ -455,6 +546,9 @@ export async function parseWorkbook(
       selected: true,
       headers,
     });
+  }
+  if (!sheets.length && skippedSheetErrors.length) {
+    throw new Error(skippedSheetErrors[0]);
   }
   return sheets;
 }
@@ -622,7 +716,6 @@ export async function commitDraft(
   const ids: string[] = [];
   for (const sheet of sheets.filter((s) => s.selected)) {
     if (
-      !sheet.columns.length ||
       sheet.columns.some(
         (c) => !sheet.headers.some((h) => `c${h.index}` === c.key),
       )
@@ -642,6 +735,8 @@ export async function commitDraft(
           ownerId,
           importKey,
           name: sheet.className,
+          subject: sheet.subject ?? "",
+          term: sheet.term ?? "",
           description: sheet.group,
           templateType: sheet.templateType,
           sourceGroup: sheet.group,

@@ -14,6 +14,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import {
   ArrowDownToLine,
   ArrowRight,
+  Camera,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -671,11 +672,11 @@ export function ClassPage() {
     onError: (e) => toast(e.message, true),
   });
   const extraKeys = useMemo(() => {
-    const keys = new Set<string>();
+    const keys = new Set<string>(["Email"]);
     for (const s of query.data?.students ?? []) {
       if (!s.extraFields) continue;
       for (const [k, v] of Object.entries(s.extraFields)) {
-        if (k === "Email" || k === "SĐT") continue;
+        if (k === "SĐT") continue;
         if (v !== null && v !== undefined && String(v).trim() !== "")
           keys.add(k);
       }
@@ -705,6 +706,17 @@ export function ClassPage() {
         kind: "stt" as const,
         sourceColumn: 0,
       });
+    }
+    if (!list.some((c) => /e-?mail/i.test(c.label))) {
+      const firstScoreIdx = list.findIndex((c) => c.kind === "score");
+      const emailCol = {
+        key: "__meta_email",
+        label: "Email",
+        kind: "meta" as const,
+        sourceColumn: 0,
+      };
+      if (firstScoreIdx >= 0) list.splice(firstScoreIdx, 0, emailCol);
+      else list.push(emailCol);
     }
     return list;
   }, [query.data?.excelColumns, query.data?.columns]);
@@ -901,14 +913,24 @@ export function ClassPage() {
             <CheckCircle2 size={15} />
             Xác nhận lưu bảng điểm
           </button>
-          <button className="button primary" disabled={active} popoverTarget="score-actions" onClick={e=>{
-            const panel=document.getElementById("score-actions")!;
-            const rect=e.currentTarget.getBoundingClientRect();
-            panel.style.top=rect.bottom+4+"px"; panel.style.right=Math.max(8,innerWidth-rect.right)+"px";
-          }}>Xử lý bảng điểm <ChevronDown size={15}/></button>
-          <div className="create-class-options" id="score-actions" popover="auto">
-            {(["entry","compare"] as const).map(mode=><button key={mode} onClick={e=>{e.currentTarget.parentElement?.hidePopover();setPurpose(mode)}}>{mode==="entry"?"Nhập điểm":"Đối chiếu điểm"}</button>)}
-          </div>
+          <button
+            type="button"
+            className="button primary"
+            disabled={active}
+            onClick={() => setPurpose("entry")}
+          >
+            <Camera size={15} />
+            Nhập điểm từ ảnh
+          </button>
+          <button
+            type="button"
+            className="button secondary"
+            disabled={active}
+            onClick={() => setPurpose("compare")}
+            title="Đối chiếu điểm đã nhập với ảnh chụp"
+          >
+            Đối chiếu
+          </button>
         </div>
       </div>
       {(active || (showJob && seenActive.current)) && latestJob && (

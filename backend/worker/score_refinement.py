@@ -27,6 +27,21 @@ def small_number_reader(model_path, size="small"):
     })
 
 
+@lru_cache(maxsize=2)
+def server_rec_reader(model_path):
+    from rapidocr import EngineType, ModelType, OCRVersion, RapidOCR
+
+    return RapidOCR(params={
+        "Rec.engine_type": EngineType.ONNXRUNTIME,
+        "Rec.ocr_version": OCRVersion.PPOCRV5,
+        "Rec.model_type": ModelType.SERVER,
+        "Rec.lang_type": "ch",
+        "Rec.model_path": str(model_path),
+        "EngineConfig.onnxruntime.intra_op_num_threads": 2,
+        "EngineConfig.onnxruntime.inter_op_num_threads": 1,
+    })
+
+
 def grade_prefix(text):
     if len(text) <= 1:
         return not text or text in DIGITS
@@ -35,13 +50,34 @@ def grade_prefix(text):
     return text[1] == "." and len(text) <= 7 and all(char in DIGITS for char in text[2:])
 
 
+_CHANNEL_INDEX_CACHE = {}
+
+
+def _channel_indexes(symbols, digits=None):
+    key = (id(symbols), bool(digits))
+    cached = _CHANNEL_INDEX_CACHE.get(key)
+    if cached is not None:
+        return cached
+    alphabet = DIGITS if digits else GRADE_ALPHABET
+    idx_map = {}
+    for i, sym in enumerate(symbols):
+        idx_map.setdefault(sym, []).append(i)
+    result = []
+    for char in alphabet:
+        aliases = (".", ",", "．", "，", "。", "、") if char == "." else (char, chr(ord("０") + int(char)))
+        indexes = []
+        for a in aliases:
+            indexes.extend(idx_map.get(a, ()))
+        result.append(indexes)
+    _CHANNEL_INDEX_CACHE[key] = result
+    return result
+
+
 def ctc_number(probabilities, symbols, digits=None, width=14):
     """Find a probable CTC path under the printed ID or grade syntax."""
     alphabet = DIGITS if digits else GRADE_ALPHABET
     channels = [probabilities[:, 0]]
-    for char in alphabet:
-        aliases = (".", ",", "．", "，", "。", "、") if char == "." else (char, chr(ord("０") + int(char)))
-        indexes = [i for i, symbol in enumerate(symbols) if symbol in aliases]
+    for indexes in _channel_indexes(symbols, digits):
         channels.append(
             probabilities[:, indexes].sum(axis=1) if indexes else np.zeros(len(probabilities))
         )
@@ -101,36 +137,168 @@ def crop_polygon(image, polygon):
     return crop[2:-2, 2:-2]
 
 
-def prep_cell(crop, tight=True, expanded=False):
+def _clean_cell_ink(crop, inset_frac_x=0.07, inset_frac_y=0.11):
+    """Detect whether a cell has genuine interior handwritten/printed ink (returns clean_bgr, keep_mask, boxes) or None if blank.
+
+    IMPORTANT: Never clips the top/bottom of tall handwritten digits — uses inner region ONLY for blank check,
+    then erases only thin straight border lines along the outer 3px of the full crop!
+    """
     if crop is None or not crop.size:
         return None
     h, w = crop.shape[:2]
-    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    level = min(190, max(90, float(np.percentile(gray, 85)) - 30))
-    count, labels, stats, _ = cv2.connectedComponentsWithStats((gray < level).astype("uint8"))
-    clean = crop.copy()
-    boxes = []
-    for index in range(1, count):
-        x, y, cw, ch, area = stats[index]
-        edge = (x <= 1 and cw <= 3 and ch > h * .55) or (x + cw >= w - 1 and cw <= 3 and ch > h * .55)
-        edge |= (y <= 1 or y + ch >= h - 1) and ch <= 3 and cw > w * .55
-        if edge:
-            clean[labels == index] = 255
-        elif area >= 2:
-            boxes.append((x, y, x + cw, y + ch, area))
-    if not boxes or max(box[-1] for box in boxes) < 5:
+    if h < 8 or w < 8:
         return None
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    bg = float(np.percentile(gray, 82))
+    b_ch, _, r_ch = cv2.split(crop)
+    blue_ink = (b_ch.astype("int16") - r_ch.astype("int16") > 14) & (gray < min(225.0, bg - 12.0))
+    dark_level = min(172.0, max(70.0, bg - 32.0))
+    mask = ((gray < dark_level) | blue_ink).astype("uint8")
+
+    # 1. Strict interior blank check (prevents table borders / shadows on empty columns from triggering OCR)
+    ix = min(max(4, int(round(w * inset_frac_x))), max(2, w // 5))
+    iy = min(max(3, int(round(h * inset_frac_y))), max(2, h // 5))
+    inner_mask = mask[iy:h - iy, ix:w - ix]
+    if inner_mask.size == 0:
+        return None
+    ih, iw = inner_mask.shape[:2]
+    cnt_i, _, st_i, _ = cv2.connectedComponentsWithStats(inner_mask)
+    inner_area = 0
+    max_inner_h = 0
+    for k in range(1, cnt_i):
+        _, _, cw, ch, area = st_i[k]
+        if cw <= 3 and ch > ih * 0.65 and area < ch * 2.5:
+            continue
+        if ch <= 3 and cw > iw * 0.65 and area < cw * 2.5:
+            continue
+        if area >= 6:
+            inner_area += int(area)
+            if ch > max_inner_h:
+                max_inner_h = int(ch)
+    if inner_area < 34 or max_inner_h < max(7, int(ih * 0.24)):
+        return None
+
+    # 2. Erase ONLY thin straight border lines hugging outer 3px of the full unclipped crop
+    clean = crop.copy()
+    cnt_f, lbl_f, st_f, _ = cv2.connectedComponentsWithStats(mask)
+    keep_mask = np.zeros_like(mask)
+    boxes = []
+    for k in range(1, cnt_f):
+        x, y, cw, ch, area = st_f[k]
+        is_v = (x <= 3 or x + cw >= w - 3) and cw <= 4 and ch > h * 0.55
+        is_h = (y <= 3 or y + ch >= h - 3) and ch <= 4 and cw > w * 0.50
+        if is_v or is_h:
+            clean[lbl_f == k] = int(min(255, round(bg)))
+            continue
+        if area >= 4:
+            keep_mask[lbl_f == k] = 1
+            boxes.append((int(x), int(y), int(x + cw), int(y + ch), int(area)))
+    if not boxes:
+        return None
+    return clean, keep_mask, boxes
+
+
+def enhance_handwritten_crop(crop):
+    """Apply gentle sharpening ONLY if a crop is noticeably blurry (low Laplacian variance)."""
+    if crop is None or not crop.size:
+        return crop
+    gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+    lap_var = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if lap_var >= 140.0:
+        return crop
+    blur = cv2.GaussianBlur(crop, (0, 0), 1.0)
+    return cv2.addWeighted(crop, 1.30, blur, -0.30, 0)
+
+
+def prep_cell(crop, tight=True, expanded=False, enhance=False):
+    cleaned = _clean_cell_ink(crop)
+    if cleaned is None:
+        return None
+    clean, _, boxes = cleaned
+    ih, iw = clean.shape[:2]
     if tight:
-        x0 = max(0, min(box[0] for box in boxes) - 2)
-        y0 = max(0, min(box[1] for box in boxes) - 2)
-        x1 = min(w, max(box[2] for box in boxes) + 2)
-        y1 = min(h, max(box[3] for box in boxes) + 2)
+        x0 = max(0, min(box[0] for box in boxes) - 4)
+        y0 = max(0, min(box[1] for box in boxes) - 4)
+        x1 = min(iw, max(box[2] for box in boxes) + 4)
+        y1 = min(ih, max(box[3] for box in boxes) + 4)
         clean = clean[y0:y1, x0:x1]
+    if enhance:
+        clean = enhance_handwritten_crop(clean)
     if expanded:
         clean = cv2.resize(clean, None, fx=1.25, fy=1, interpolation=cv2.INTER_CUBIC)
-    padding = max(3, clean.shape[0] // 8)
-    return cv2.copyMakeBorder(clean, padding, padding, padding, padding,
+    pad_y = max(5, clean.shape[0] // 5)
+    pad_x = max(7, clean.shape[0] // 4)
+    return cv2.copyMakeBorder(clean, pad_y, pad_y, pad_x, pad_x,
                              cv2.BORDER_CONSTANT, value=(255, 255, 255))
+
+
+def split_multi_score_crops(crop, enhance=False):
+    """Split a single cell into 1 or more horizontally separated unclipped score crops (e.g. '5,0 5,5' -> ['5,0', '5,5'])."""
+    cleaned = _clean_cell_ink(crop)
+    if cleaned is None:
+        return []
+    clean, keep_mask, boxes = cleaned
+    ih, iw = clean.shape[:2]
+    x_min = min(b[0] for b in boxes)
+    x_max = max(b[2] for b in boxes)
+    y_min = min(b[1] for b in boxes)
+    y_max = max(b[3] for b in boxes)
+    ink_h = max(10, y_max - y_min)
+    ink_w = max(1, x_max - x_min)
+
+    col_proj = keep_mask[y_min:y_max, x_min:x_max].sum(axis=0)
+    runs = []
+    in_run = False
+    start = 0
+    for idx, val in enumerate(col_proj):
+        if val > 0 and not in_run:
+            start = idx
+            in_run = True
+        elif val == 0 and in_run:
+            runs.append([start, idx])
+            in_run = False
+    if in_run:
+        runs.append([start, len(col_proj)])
+
+    gap_thresh = max(4, int(round(ink_h * 0.22)))
+    merged = []
+    for r in runs:
+        if merged and (r[0] - merged[-1][1]) < gap_thresh:
+            merged[-1][1] = r[1]
+        else:
+            merged.append(list(r))
+
+    valid_groups = []
+    for g0, g1 in merged:
+        sub_mask = keep_mask[y_min:y_max, x_min + g0:x_min + g1]
+        ys_nz = np.flatnonzero(sub_mask.sum(axis=1) > 0)
+        if not len(ys_nz):
+            continue
+        gh = int(ys_nz[-1] - ys_nz[0] + 1)
+        gw = int(g1 - g0)
+        g_area = int(sub_mask.sum())
+        if gh >= max(8, int(ink_h * 0.42)) and g_area >= 16:
+            valid_groups.append((x_min + g0, x_min + g1, gw, gh))
+
+    def _finalize(ax0, ax1):
+        # Preserve FULL vertical cell height so tall digits (9, 8, 7) are NEVER sliced at top/bottom!
+        cx0 = max(0, ax0 - 4)
+        cx1 = min(iw, ax1 + 4)
+        patch = clean[:, cx0:cx1]
+        if enhance:
+            patch = enhance_handwritten_crop(patch)
+        pad_y = max(6, patch.shape[0] // 5)
+        pad_x = max(8, patch.shape[0] // 4)
+        return cv2.copyMakeBorder(patch, pad_y, pad_y, pad_x, pad_x, cv2.BORDER_CONSTANT, value=(255, 255, 255))
+
+    if len(valid_groups) >= 2 and ink_w >= ink_h * 1.55:
+        wide_groups = [g for g in valid_groups if g[2] >= max(10, int(ink_h * 0.42))]
+        if len(wide_groups) >= 2:
+            return [_finalize(g[0], g[1]) for g in wide_groups[:3]]
+
+    if len(valid_groups) == 1:
+        return [_finalize(valid_groups[0][0], valid_groups[0][1])]
+    return [_finalize(x_min, x_max)]
 
 
 def read_numeric_cells(engine, images, digits=None, needs_constraint=None):

@@ -109,6 +109,13 @@ function parseScore(raw: string | null | undefined): number | null {
   return Number.isFinite(n) && n >= 0 && n <= 10 ? n : null;
 }
 
+function parseLetterGrade(raw: string | null | undefined): "Đ" | "CĐ" | null {
+  const s = String(raw ?? "").trim().toUpperCase();
+  if (s === "Đ" || s === "D") return "Đ";
+  if (s === "CĐ" || s === "CD") return "CĐ";
+  return null;
+}
+
 export function GradeAnalysis({ classes }: { classes: ClassSummary[] }) {
   const [chosen, choose] = useState("");
   const cls = classes.find((c) => c.id === chosen) ?? classes[0];
@@ -195,11 +202,22 @@ function ClassChart({ id }: { id: string }) {
       let count = 0;
       for (const s of students) {
         const cell = s.cells.find((c) => c.columnKey === col.key);
-        const score = parseScore(cell?.finalGrade ?? cell?.expectedValue);
-        if (score === null) continue;
-        sum += score;
-        count++;
-        groups[score < 5 ? 0 : score < 8 ? 1 : 2].push({ student: s, score });
+        const rawVal = cell?.finalGrade ?? cell?.expectedValue;
+        const score = parseScore(rawVal);
+        if (score !== null) {
+          sum += score;
+          count++;
+          groups[score < 5 ? 0 : score < 8 ? 1 : 2].push({ student: s, score });
+          continue;
+        }
+        const letter = parseLetterGrade(rawVal);
+        if (letter !== null) {
+          count++;
+          groups[letter === "CĐ" ? 0 : 2].push({
+            student: s,
+            score: letter === "CĐ" ? 0 : 10,
+          });
+        }
       }
       return {
         col,
@@ -220,20 +238,39 @@ function ClassChart({ id }: { id: string }) {
       let minScore = 10;
       for (const col of columns) {
         const cell = s.cells.find((c) => c.columnKey === col.key);
-        const score = parseScore(cell?.finalGrade ?? cell?.expectedValue);
-        if (score === null) continue;
-        allSum += score;
-        allCount++;
-        if (score >= 5) passCells++;
-        if (score >= 8) goodCells++;
-        if (score < 5) {
-          lowCols.push({
-            key: col.key,
-            shortLabel: col.shortLabel,
-            fullLabel: col.fullLabel,
-            score,
-          });
-          if (score < minScore) minScore = score;
+        const rawVal = cell?.finalGrade ?? cell?.expectedValue;
+        const score = parseScore(rawVal);
+        if (score !== null) {
+          allSum += score;
+          allCount++;
+          if (score >= 5) passCells++;
+          if (score >= 8) goodCells++;
+          if (score < 5) {
+            lowCols.push({
+              key: col.key,
+              shortLabel: col.shortLabel,
+              fullLabel: col.fullLabel,
+              score,
+            });
+            if (score < minScore) minScore = score;
+          }
+          continue;
+        }
+        const letter = parseLetterGrade(rawVal);
+        if (letter !== null) {
+          allCount++;
+          if (letter === "Đ") {
+            passCells++;
+            goodCells++;
+          } else {
+            lowCols.push({
+              key: col.key,
+              shortLabel: col.shortLabel,
+              fullLabel: col.fullLabel,
+              score: 0,
+            });
+            minScore = 0;
+          }
         }
       }
       if (lowCols.length > 0) {

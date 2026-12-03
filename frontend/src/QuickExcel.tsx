@@ -66,7 +66,7 @@ export function QuickExcel({ onPhoto }: { onPhoto: (camera:boolean) => void }) {
         <div className="excel-template-bar">
           <div>
             <strong>Chưa có bảng điểm chuẩn?</strong>
-            <span>Tải file mẫu chuẩn 14 cột (đã kẻ khung & khổ in ngang, in ra chụp ảnh nhận diện chuẩn).</span>
+            <span>Tải file mẫu chuẩn nhập điểm (chỉ bắt buộc STT &amp; Mã học sinh, có sẵn cột Email không bắt buộc và cột điểm trống).</span>
           </div>
           <a className="button secondary small" href="/api/templates/class-excel" download>
             <FileDown size={15} />

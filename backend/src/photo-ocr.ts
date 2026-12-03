@@ -11,7 +11,7 @@ import {
   ObservationModel,
   type JobDoc,
 } from "./db";
-import { fold, normalizeGrade, normalizeIdentifier } from "./domain";
+import { fold, normalizeGrade, normalizeIdentifier, pickHighestGrade } from "./domain";
 import { reportColumnRole, type ReportScan } from "./report-data";
 import { worker } from "./worker-client";
 
@@ -156,58 +156,64 @@ export async function processPhotoPage(
   );
   if (!structure) {
     const matchedCols = scoreColIndices.map((idx) => columns[idx]).filter(Boolean);
-    const matchedKeys = new Set(matchedCols.map((c) => c!.key));
-    let exactMatch =
-      cls.columns.length > 0 &&
-      scoreColIndices.length > 0 &&
-      matchedCols.length === scoreColIndices.length &&
-      matchedKeys.size === scoreColIndices.length;
-    const unmatchedExcelColsWithData: string[] = [];
-    if (matchedKeys.size < cls.columns.length) {
-      const missingCols = cls.columns.filter((c) => !matchedKeys.has(c.key));
-      for (const mc of missingCols) {
-        const hasVal = await ScoreCellModel.exists({
-          classId: cls._id,
-          columnKey: mc.key,
-          $or: [
-            { expectedValue: { $nin: [null, ""] } },
-            { finalGrade: { $nin: [null, ""] } },
-          ],
-        });
-        if (hasVal) unmatchedExcelColsWithData.push(mc.label);
+    // Flexible entry & compare: match whichever score columns exist on both photo and Excel;
+    // blank/missing columns on either side simply stay empty rather than blocking score entry.
+    if (!cls.columns.length && scoreColIndices.length > 0 && job.purpose === "entry") {
+      // If the class was created from a pure roster (0 score columns), auto-initialize matched columns from the photo!
+      const addedCols: typeof cls.columns = [];
+      for (const idx of scoreColIndices) {
+        const sc = scan.columns[idx];
+        const baseKey = sc.role.replace(/:/g, "_");
+        if (cls.columns.some((x) => x.key === baseKey)) continue;
+        const col = {
+          key: baseKey,
+          role: sc.role,
+          label: sc.label,
+          sourceColumn: (cls.excelColumns?.length ?? 4) + addedCols.length + 1,
+        };
+        cls.columns.push(col);
+        columns[idx] = col;
+        addedCols.push(col);
       }
-      if (unmatchedExcelColsWithData.length) exactMatch = false;
+      if (addedCols.length) {
+        cls.columnsJson = JSON.stringify(cls.columns);
+        if (cls.excelColumns?.length) {
+          cls.excelColumns = [
+            ...cls.excelColumns,
+            ...addedCols.map((c) => ({
+              key: c.key,
+              label: c.label,
+              kind: "score" as const,
+              sourceColumn: c.sourceColumn ?? 100,
+            })),
+          ];
+        }
+        await cls.save();
+        const allStudents = await StudentModel.find({ classId: cls._id }).select("_id").lean();
+        if (allStudents.length) {
+          await ScoreCellModel.bulkWrite(
+            allStudents.flatMap((st) =>
+              addedCols.map((c) => ({
+                updateOne: {
+                  filter: { studentId: st._id, columnKey: c.key },
+                  update: { $setOnInsert: { classId: cls._id, columnRole: c.role ?? null } },
+                  upsert: true,
+                },
+              })),
+            ),
+          );
+        }
+      }
     }
-    if (!exactMatch) {
-      const extraOnPhoto = scoreColIndices
-        .filter((idx) => !columns[idx])
-        .map((idx) => scan.columns[idx].label);
-      const missingOnPhoto = unmatchedExcelColsWithData.length
-        ? unmatchedExcelColsWithData
-        : cls.columns
-          .filter((c) => !matchedKeys.has(c.key))
-          .map((c) => c.label);
-      const parts: string[] = [];
-      if (extraOnPhoto.length) {
-        parts.push(
-          `Thiếu trên bảng điện tử (đã tạo gợi ý thêm cột bên dưới): ${extraOnPhoto.join(", ")}`,
-        );
-      }
-      if (missingOnPhoto.length) {
-        parts.push(
-          `Không khớp / không thấy trên ảnh: ${missingOnPhoto.join(", ")}`,
-        );
-      }
-      if (!parts.length) {
-        const detectedLabels =
-          scoreColIndices.map((idx) => scan.columns[idx].label).join(", ") ||
-          "không nhận diện được cột điểm";
-        const expectedLabels = cls.columns.map((c) => c.label).join(", ");
-        parts.push(
-          `Ảnh (${detectedLabels}) không khớp bảng điện tử (${expectedLabels})`,
-        );
-      }
-      throw new Error(`Lệch cột điểm — ${parts.join(" | ")}.`);
+    const finalMatchedCols = scoreColIndices.map((idx) => columns[idx]).filter(Boolean);
+    if (!finalMatchedCols.length) {
+      const detectedLabels =
+        scoreColIndices.map((idx) => scan.columns[idx].label).join(", ") ||
+        "không nhận diện được cột điểm";
+      const expectedLabels = cls.columns.map((c) => c.label).join(", ");
+      throw new Error(
+        `Không tìm thấy cột điểm trùng khớp giữa ảnh (${detectedLabels}) và bảng điện tử (${expectedLabels}).`,
+      );
     }
   }
   if (structure) {
@@ -717,7 +723,8 @@ export async function processPhotoPage(
       if (!scan.columns[j].role.startsWith("score:")) continue;
       const column = columns[j];
       if (!column) {
-        counts.review++;
+        // Photo column does not exist in Excel — skip silently (only import columns present in Excel).
+        counts.skipped++;
         continue;
       }
       const cell = await ScoreCellModel.findOne({
@@ -725,14 +732,14 @@ export async function processPhotoPage(
         columnKey: column.key,
       });
       if (!cell) {
-        counts.review++;
+        counts.skipped++;
         continue;
       }
-      const value = normalizeGrade(read.raw);
+      const value = pickHighestGrade(read.raw);
       const confident = value !== null && read.confidence >= threshold;
       const currentVal = cell.finalGrade ?? cell.expectedValue;
       const equal = confident && value === currentVal;
-      if (job.purpose === "entry" && read.blank) {
+      if (job.purpose === "entry" && (read.blank || (!String(read.raw ?? "").trim() && value === null))) {
         counts.skipped++;
         continue;
       }

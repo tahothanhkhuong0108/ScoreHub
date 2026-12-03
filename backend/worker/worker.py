@@ -17,7 +17,16 @@ MODEL_DIR = Path(os.environ.get('SCOREHUB_MODELS', str(Path(__file__).resolve().
 ENGINE = None
 
 def grade(text):
-    cleaned = str(text).strip().replace(' ', '').replace(',', '.')
+    import unicodedata
+    raw = str(text).strip()
+    if not raw:
+        return None
+    folded = re.sub(r'[^a-z0-9.,]', '', unicodedata.normalize('NFD', raw.casefold()).replace('đ', 'd'))
+    if folded in ('d', 'dat'):
+        return 'Đ'
+    if folded in ('cd', 'chuadat'):
+        return 'CĐ'
+    cleaned = raw.replace(' ', '').replace(',', '.').rstrip('+-')
     if not re.fullmatch(r'\d+(?:\.\d+)?', cleaned):
         return None
     try:
@@ -29,20 +38,29 @@ def grade(text):
     return None
 
 def refine_handwritten_report(scan, filename, score_decimals=None, small=None):
-    from score_refinement import small_number_reader
+    from score_refinement import small_number_reader, server_rec_reader
     models = Path(__file__).resolve().parents[2] / 'AI/models'
     medium = MODEL_DIR / 'PP-OCRv6_rec_medium.onnx'
     digits = MODEL_DIR / 'mnist-12.onnx'
+    server = MODEL_DIR / 'ch_PP-OCRv5_rec_server.onnx'
+    trocr_dir = MODEL_DIR / 'trocr-small'
     if not medium.is_file():
         medium = models / medium.name
     if not digits.is_file():
         digits = models / digits.name
+    if not server.is_file():
+        server = models / server.name
+    if not (trocr_dir / 'encoder_model_quantized.onnx').is_file():
+        trocr_dir = models / 'trocr-small'
     if not medium.is_file() or not digits.is_file():
         return scan
     from digit_reader import digit_reader
     from handwritten_scores import read_handwritten_scores
-    return read_handwritten_scores(scan, filename, grade, small_number_reader(medium, 'medium'),
-                                   digit_reader(digits), single_decimal=score_decimals == 1, small=small)
+    return read_handwritten_scores(
+        scan, filename, grade, small_number_reader(medium, 'medium'),
+        digit_reader(digits), single_decimal=score_decimals == 1, small=small,
+        en_engine=engine(),
+    )
 
 
 def dependencies():
