@@ -672,7 +672,7 @@ def _compute_perspective_rectification(headers, boxes, slope, intercept, footer_
     min_y_margin = max(14.0, hdr_h * 0.55)
     role_map = {c["role"]: c for c in headers}
 
-    # Track left rail (studentId, fallback ordinal STT) and right rail (birthDate, fallback score:midterm)
+    # Track left rail (studentId, fallback ordinal) and right rail (birthDate, fallback score:midterm with strict sanity bound)
     left_rail, c_l = [], None
     if "studentId" in role_map:
         c = role_map["studentId"]
@@ -692,6 +692,7 @@ def _compute_perspective_rectification(headers, boxes, slope, intercept, footer_
         c_l = c
 
     right_rail, c_r = [], None
+    used_score_rail = False
     if "birthDate" in role_map:
         c = role_map["birthDate"]
         right_rail = _track_column_rail(
@@ -708,6 +709,7 @@ def _compute_perspective_rectification(headers, boxes, slope, intercept, footer_
             max(65.0, (c["x1"] - c["x0"]) * 1.15), min_y_margin,
         )
         c_r = c
+        used_score_rail = True
 
     # Use true 4-corner perspective homography whenever both rails span >= 3 rows & >= 140px
     H_raw = None
@@ -781,10 +783,12 @@ def _compute_perspective_rectification(headers, boxes, slope, intercept, footer_
                     [u0, v0 + h_rect],
                 ], dtype="float32")
                 H_cand = cv2.getPerspectiveTransform(src, dst)
+                # Guard against corrupted projective warps when using handwritten score rails
+                proj_ok = (not used_score_rail) or (abs(float(H_cand[2, 0])) < 6e-5 and abs(float(H_cand[2, 1])) < 6e-5)
                 # Verify headers stay strictly ordered left-to-right under H_cand
                 h_pts = np.array([[[c["cx"], c["cy"]] for c in headers]], dtype="float32")
                 h_proj = cv2.perspectiveTransform(h_pts, H_cand)[0]
-                if all(h_proj[i + 1, 0] > h_proj[i, 0] + 10 for i in range(len(headers) - 1)):
+                if proj_ok and all(h_proj[i + 1, 0] > h_proj[i, 0] + 10 for i in range(len(headers) - 1)):
                     H_raw = H_cand.astype("float32")
 
     if H_raw is None:
@@ -1307,13 +1311,86 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
             col_rails[role] = (c_idx, col_boxes)
 
     best_rail_boxes = []
+    best_rail_c_idx = 0
     if col_rails:
         max_len = max(len(v[1]) for v in col_rails.values())
         # Prefer studentId whenever it covers >= 70% of rows; else pick longest rail
         if "studentId" in col_rails and len(col_rails["studentId"][1]) >= max_len * 0.70:
-            best_rail_boxes = col_rails["studentId"][1]
+            best_rail_c_idx, best_rail_boxes = col_rails["studentId"]
         else:
-            best_rail_boxes = max(col_rails.values(), key=lambda v: len(v[1]))[1]
+            best_rail_c_idx, best_rail_boxes = max(col_rails.values(), key=lambda v: len(v[1]))
+    u_anchor = (edges[best_rail_c_idx] + edges[best_rail_c_idx + 1]) / 2.0 if best_rail_c_idx < n_cols else float(edges[0])
+
+    # Measure TRUE printed horizontal gridline slope_h(v) across flat_img using HoughLinesP!
+    # This eliminates vertical row drift on tilted/perspective/curved photos (e.g. row 33 drifting into row 34).
+    h_lines_mask = None
+    h_slope_a, h_slope_b = 0.0, 0.0
+    table_x0 = max(0, int(round(edges[0])))
+    table_x1 = min(out_w, int(round(edges[-1])))
+    table_y0 = max(0, int(round(v_header_bot)))
+    table_y1 = min(out_h, int(round(footer_v_cut if footer_v_cut is not None else out_h - 2)))
+    if table_x1 - table_x0 >= 200 and table_y1 - table_y0 >= 80:
+        t_gray = cv2.cvtColor(flat_img[table_y0:table_y1, table_x0:table_x1], cv2.COLOR_BGR2GRAY)
+        t_bin = cv2.adaptiveThreshold(
+            t_gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 4,
+        )
+        # Bridge dotted horizontal lines (".......") for HoughLinesP angle measurement,
+        # while keeping a clean thin-line-only mask for local top/bottom snapping (so it never snaps onto handwritten digits!).
+        v_strip = cv2.morphologyEx(
+            t_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 18)),
+        )
+        t_no_v = cv2.subtract(t_bin, v_strip)
+        h_bridged = cv2.morphologyEx(
+            t_no_v, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 2)),
+        )
+        h_clean = cv2.morphologyEx(
+            h_bridged, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (max(28, (table_x1 - table_x0) // 28), 1)),
+        )
+        h_lines_mask = np.zeros((out_h, out_w), dtype=np.uint8)
+        h_lines_mask[table_y0:table_y1, table_x0:table_x1] = h_clean
+        min_len = max(140, int((table_x1 - table_x0) * 0.20))
+        segs = cv2.HoughLinesP(
+            h_bridged, 1, np.pi / 720.0, threshold=max(70, min_len // 2),
+            minLineLength=min_len, maxLineGap=24,
+        )
+        samples = []
+        if segs is not None:
+            for seg in segs[:, 0, :]:
+                x1s, y1s, x2s, y2s = int(seg[0]), int(seg[1]), int(seg[2]), int(seg[3])
+                dx = x2s - x1s
+                if dx < 0:
+                    x1s, y1s, x2s, y2s = x2s, y2s, x1s, y1s
+                    dx = -dx
+                if dx < min_len * 0.7:
+                    continue
+                sl = (y2s - y1s) / float(dx)
+                if abs(sl) <= 0.10:
+                    vmid = table_y0 + (y1s + y2s) / 2.0
+                    samples.append((vmid, sl, float(dx)))
+        if len(samples) >= 4:
+            # Robust two-pass fit: reject outlier slopes before linear polyfit slope_h(v) = a*v + b
+            vs_s = np.array([s[0] for s in samples], dtype="float64")
+            sls_s = np.array([s[1] for s in samples], dtype="float64")
+            ws_s = np.array([s[2] for s in samples], dtype="float64")
+            med_sl = float(np.median(sls_s))
+            inlier = np.abs(sls_s - med_sl) <= 0.035
+            if np.count_nonzero(inlier) >= 4:
+                vs_i, sls_i, ws_i = vs_s[inlier], sls_s[inlier], ws_s[inlier]
+                if vs_i.max() - vs_i.min() > 160.0:
+                    a1, b1 = np.polyfit(vs_i, sls_i, 1, w=ws_i)
+                    resid = np.abs(sls_i - (a1 * vs_i + b1))
+                    in2 = resid <= 0.012
+                    if np.count_nonzero(in2) >= 4 and (vs_i[in2].max() - vs_i[in2].min() > 120.0):
+                        a2, b2 = np.polyfit(vs_i[in2], sls_i[in2], 1, w=ws_i[in2])
+                        h_slope_a, h_slope_b = float(a2), float(b2)
+                    else:
+                        h_slope_a, h_slope_b = float(a1), float(b1)
+                else:
+                    h_slope_a, h_slope_b = 0.0, float(np.average(sls_i, weights=ws_i))
+
+    def _row_dv_at(u_pos, v_pos):
+        sl = float(np.clip(h_slope_a * v_pos + h_slope_b, -0.09, 0.09))
+        return sl * (u_pos - u_anchor)
 
     rail_vs = [b["v"] for b in best_rail_boxes]
     if len(rail_vs) >= 3:
@@ -1365,10 +1442,14 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
                     col_dv_fn[c_idx] = (0.0, float(np.median(p_ds)))
 
     def _aligned_v(b, c_idx):
+        # Always undo printed horizontal gridline tilt first, then residual fine bow if any
+        v_un = b["v"] - _row_dv_at(b["u"], b["v"])
+        if h_lines_mask is not None and (abs(h_slope_a) > 1e-7 or abs(h_slope_b) > 1e-4):
+            return v_un
         if c_idx in col_dv_fn:
             a_d, b_d = col_dv_fn[c_idx]
             return b["v"] - (a_d * b["v"] + b_d)
-        return b["v"]
+        return v_un
 
     # Recover any row missed by the primary rail (e.g. Row 1 whose ID was clipped!) using secondary anchor rails
     if row_vs and not used_blurry_rescue:
@@ -1422,7 +1503,7 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
             "warnings": ["Đã nhận dạng cột nhưng chưa tìm thấy hàng có nội dung."],
         }
 
-    # Step 6: Build cell matrix, recover missed cells from flat warped crops, map polygons back
+    # Step 6: Build cell matrix, lock each cell to its true horizontal gridlines, map polygons back
     row_bands = []
     for i, vc in enumerate(row_vs):
         top = (row_vs[i - 1] + vc) / 2.0 if i > 0 else max(v_header_bot + 1.0, vc - row_h * 0.5)
@@ -1433,7 +1514,24 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
         bot = min(float(out_h - 1), max(bot, vc + 6.0))
         row_bands.append((top, bot))
 
-    # Map every in-table box to its nearest (row, col) using bow-corrected v
+    def _snap_h_line_in_col(y_est, x_l, x_r, tol_px):
+        if h_lines_mask is None:
+            return y_est
+        xl = max(0, int(round(x_l + 3)))
+        xr = min(out_w, int(round(x_r - 3)))
+        if xr <= xl + 8:
+            return y_est
+        lo = max(0, int(round(y_est - tol_px)))
+        hi = min(out_h, int(round(y_est + tol_px)) + 1)
+        if hi <= lo + 1:
+            return y_est
+        proj = np.count_nonzero(h_lines_mask[lo:hi, xl:xr], axis=1)
+        col_w = xr - xl
+        if proj.max() >= max(8, col_w * 0.30):
+            return float(lo + int(np.argmax(proj)))
+        return y_est
+
+    # Map every in-table box to its nearest (row, col) using horizontal gridline tilt correction
     cell_tokens = {}
     for b in in_table_boxes:
         c_idx = _col_of(b["u"])
@@ -1448,9 +1546,22 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
     rows = []
     row_positions = []
     for r_idx, (top, bot) in enumerate(row_bands):
+        v_mid_anchor = (top + bot) / 2.0
         row_cells = []
         for c_idx, col in enumerate(rect_headers):
             left, right = edges[c_idx], edges[c_idx + 1]
+            u_mid = (left + right) / 2.0
+            dv_left = _row_dv_at(left, v_mid_anchor)
+            dv_right = _row_dv_at(right, v_mid_anchor)
+            dv_mid = (dv_left + dv_right) / 2.0
+            top_c = float(np.clip(top + dv_mid, 0.0, out_h - 4.0))
+            bot_c = float(np.clip(bot + dv_mid, top_c + 6.0, out_h - 1.0))
+            # Snap top/bottom tightly to local printed horizontal gridlines inside this column!
+            snap_tol = max(4.0, min(14.0, row_h * 0.24))
+            top_s = _snap_h_line_in_col(top_c, left, right, snap_tol)
+            bot_s = _snap_h_line_in_col(bot_c, left, right, snap_tol)
+            if bot_s - top_s >= max(10.0, row_h * 0.55):
+                top_c, bot_c = top_s, bot_s
             role = col["role"]
             toks = sorted(cell_tokens.get((r_idx, c_idx), []), key=lambda b: b["u"])
             raw = " ".join(t["text"] for t in toks).strip()
@@ -1461,8 +1572,8 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
             is_score = role.startswith("score:")
             x0i = max(0, int(round(left + 2)))
             x1i = min(out_w, int(round(right - 2)))
-            y0i = max(0, int(round(top + 2)))
-            y1i = min(out_h, int(round(bot - 2)))
+            y0i = max(0, int(round(top_c + 2)))
+            y1i = min(out_h, int(round(bot_c - 2)))
             crop = flat_img[y0i:y1i, x0i:x1i] if (x1i > x0i + 4 and y1i > y0i + 4) else None
 
             if is_score:
@@ -1512,8 +1623,15 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
                 if m_ord and len(raw) <= 5:
                     raw = m_ord.group(1)
 
-            # Project cell polygon back to original EXIF-transposed image normalized [0..1] coords
-            corners_rect = np.array([[left, top], [right, top], [right, bot], [left, bot]], dtype="float32")
+            # Project cell polygon (following true slanted horizontal row line) back to original image coords
+            d_l = dv_left - dv_mid
+            d_r = dv_right - dv_mid
+            corners_rect = np.array([
+                [left, top_c + d_l],
+                [right, top_c + d_r],
+                [right, bot_c + d_r],
+                [left, bot_c + d_l],
+            ], dtype="float32")
             corners_orig = _project_pts(corners_rect, H_inv)
             poly = np.clip(corners_orig / np.array([orig_w, orig_h], dtype="float32"), 0.0, 1.0).tolist()
             row_cells.append({

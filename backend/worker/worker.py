@@ -469,7 +469,7 @@ def dispatch(payload):
                 top_vec = quad[1] - quad[0]
                 tilt_deg = abs(float(np.degrees(np.arctan2(top_vec[1], top_vec[0]))))
                 filename = out / f'row-{i}.jpg'
-                if tilt_deg > 2.5:
+                if tilt_deg > 0.6:
                     rw = max(20, int(round(max(np.linalg.norm(quad[1] - quad[0]), np.linalg.norm(quad[2] - quad[3])))))
                     rh = max(12, int(round(max(np.linalg.norm(quad[3] - quad[0]), np.linalg.norm(quad[2] - quad[1])))))
                     pad = max(3, int(round(rh * 0.15)))
