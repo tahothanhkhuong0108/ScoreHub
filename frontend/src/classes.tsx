@@ -406,7 +406,6 @@ export function ClassPage() {
     [purpose, setPurpose] = useState<"entry"|"compare"|null>(null),
     [showJob, setShowJob] = useState(false),
     seenActive = useRef(false),
-    [expandedStudentId, setExpandedStudentId] = useState<string | null>(null),
     [editingCell, setEditingCell] = useState<{ id: string; value: string } | null>(null),
     [editingMeta, setEditingMeta] = useState<{
       studentId: string;
@@ -598,7 +597,6 @@ export function ClassPage() {
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
       if (student?.id) {
-        setExpandedStudentId(student.id);
         setTimeout(() => {
           document
             .querySelector(`tr[data-student-id="${student.id}"]`)
@@ -664,8 +662,7 @@ export function ClassPage() {
   const removeStudent = useMutation({
     mutationFn: (studentId: string) =>
       del(`/classes/${id}/students/${studentId}`),
-    onSuccess: (_d, studentId) => {
-      if (expandedStudentId === studentId) setExpandedStudentId(null);
+    onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["class", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       toast("Đã xóa học sinh.");
@@ -1264,22 +1261,6 @@ export function ClassPage() {
                     </thead>
                     <tbody>
                       {students.map((student) => {
-                        const isExpanded = expandedStudentId === student.id;
-                        const sortedRevs = student.cells
-                          .map((c) => c.revision)
-                          .filter((r): r is NonNullable<typeof r> => Boolean(r))
-                          .sort(
-                            (a, b) =>
-                              new Date(b.createdAt).getTime() -
-                              new Date(a.createdAt).getTime(),
-                          );
-                        const rowCropAssetId = sortedRevs.find(
-                          (r) => r.rowCropAssetId,
-                        )?.rowCropAssetId;
-                        const fallbackRev = sortedRevs.find(
-                          (r) => r.assetId && r.bbox,
-                        );
-                        const firstCell = student.cells[0];
                         const renderScoreCell = (colKey: string, colLabel: string) => {
                           const cell = student.cells.find(
                             (c) => c.columnKey === colKey,
@@ -1313,7 +1294,6 @@ export function ClassPage() {
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setExpandedStudentId(student.id);
                                 setEditingMeta(null);
                                 setEditingCell({
                                   id: cell.id,
@@ -1517,7 +1497,6 @@ export function ClassPage() {
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setExpandedStudentId(student.id);
                                 setEditingCell(null);
                                 setEditingMeta({
                                   studentId: student.id,
@@ -1563,21 +1542,6 @@ export function ClassPage() {
                                 />
                               ) : (
                                 <div className="id-column-inner meta-cell-inner">
-                                  {kind === "stt" && (
-                                    <button
-                                      type="button"
-                                      className={`row-expand-btn ${isExpanded ? "is-open" : ""}`}
-                                      title={isExpanded ? "Đóng ảnh bằng chứng" : "Mở ảnh bằng chứng"}
-                                      aria-label={isExpanded ? "Đóng ảnh bằng chứng" : "Mở ảnh bằng chứng"}
-                                      aria-expanded={isExpanded}
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setExpandedStudentId(isExpanded ? null : student.id);
-                                      }}
-                                    >
-                                      {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                                    </button>
-                                  )}
                                   <div className="meta-value-wrap">
                                     {bold ? (
                                       <strong>{displayValue || "—"}</strong>
@@ -1617,12 +1581,7 @@ export function ClassPage() {
                           <Fragment key={student.id}>
                             <tr
                               data-student-id={student.id}
-                              className={`student-row ${isExpanded ? "expanded" : ""}`}
-                              onClick={() =>
-                                setExpandedStudentId(
-                                  isExpanded ? null : student.id,
-                                )
-                              }
+                              className="student-row"
                             >
                               {excelCols ? (
                                 excelCols.map((col, colIdx) => {
@@ -1747,73 +1706,6 @@ export function ClassPage() {
                                 </>
                               )}
                             </tr>
-                            {isExpanded && (
-                              <tr
-                                key={`${student.id}-evidence`}
-                                className="row-evidence-tr"
-                              >
-                                <td colSpan={totalColSpan}>
-                                  <div className="row-evidence-box">
-                                    {rowCropAssetId ? (
-                                      <img
-                                        className="row-evidence-img"
-                                        src={fileUrl(rowCropAssetId)}
-                                        alt={student.externalId}
-                                      />
-                                    ) : fallbackRev?.assetId && fallbackRev?.bbox ? (
-                                      <div className="row-evidence-fallback">
-                                        <img
-                                          src={fileUrl(fallbackRev.assetId)}
-                                          alt={student.externalId}
-                                          style={{
-                                            objectPosition: `50% ${(fallbackRev.bbox.y + fallbackRev.bbox.height / 2) * 100}%`,
-                                          }}
-                                        />
-                                      </div>
-                                    ) : (
-                                      <div className="row-evidence-empty">
-                                        <ScanLine size={15} />
-                                        <span>Chưa có bằng chứng ảnh cho học sinh này.</span>
-                                        {cls.pages.length > 0 && (
-                                          <button
-                                            type="button"
-                                            className="button secondary small"
-                                            disabled={ocr.isPending || active}
-                                            onClick={() =>
-                                              ocr.mutate(undefined)
-                                            }
-                                          >
-                                            Đối chiếu điểm
-                                          </button>
-                                        )}
-                                      </div>
-                                    )}
-                                    <div className="row-evidence-actions">
-                                      {firstCell && (
-                                        <button
-                                          type="button"
-                                          className="icon-button row-evidence-detail"
-                                          title="Chi tiết"
-                                          aria-label="Chi tiết"
-                                          onClick={() => select(firstCell.id)}
-                                        >
-                                          <ArrowRight size={15} />
-                                        </button>
-                                      )}
-                                      <button
-                                        type="button"
-                                        className="icon-button row-evidence-close"
-                                        title="Đóng"
-                                        aria-label="Đóng"
-                                        onClick={() => setExpandedStudentId(null)}
-                                      >
-                                        <X size={15} />
-                                      </button>
-                                    </div>
-                                  </div>
-                                </td>
-                              </tr>
-                            )}
                           </Fragment>
                         );
                       })}

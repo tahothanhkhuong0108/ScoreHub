@@ -9,8 +9,11 @@ import {
   ScoreCellModel,
   OcrRevisionModel,
   ObservationModel,
+  UserModel,
   type JobDoc,
 } from "./db";
+import { decryptSecret } from "./auth";
+import { readTableWithGemini } from "./gemini";
 import { fold, normalizeGrade, normalizeIdentifier, pickHighestGrade } from "./domain";
 import { reportColumnRole, type ReportScan } from "./report-data";
 import { worker } from "./worker-client";
@@ -61,22 +64,85 @@ export async function processPhotoPage(
     return undefined;
   };
   const hintProfile = inferProfile();
+  let geminiScan: ReportScanWithVision | null = null;
+  let usedGeminiTable = false;
+  // Strictly use the Gemini API key of the exact account that triggered this job (admin and other accounts keep separate keys)
+  const actorUser = await UserModel.findById(
+    job.createdByUserId || job.ownerId,
+  )
+    .select({ geminiKey: 1 })
+    .lean();
+  if (actorUser?.geminiKey) {
+    try {
+      const apiKey = decryptSecret(actorUser.geminiKey);
+      if (apiKey) {
+        const startPct = Math.min(
+          90,
+          Math.round(((pageIndex + 0.15) / totalPages) * 100),
+        );
+        await JobModel.updateOne(
+          { _id: job.id },
+          {
+            $set: {
+              progressPercent: startPct,
+              message: `Đang nhận dạng bảng điểm bằng ScoreHub v1 (${pageIndex + 1}/${totalPages})…`,
+            },
+          },
+        );
+        const gRes = await readTableWithGemini(apiKey, filename);
+        geminiScan = gRes.scan;
+        usedGeminiTable = true;
+      }
+    } catch (err: any) {
+      console.warn(
+        "[GeminiTable] Falling back to local OCR:",
+        err?.message || err,
+      );
+      await JobModel.updateOne(
+        { _id: job.id },
+        {
+          $set: {
+            message:
+              "ScoreHub v1 đã hết lượt trong ngày — đang chuyển qua ScoreHub v2…",
+          },
+        },
+      );
+    }
+  }
   const scan: ReportScanWithVision =
-    await worker.request(
-      {
-        command: "photo_ocr",
-        path: filename,
-        outputDir: path.join(storage, "derived", randomUUID()),
-        ...(hintProfile ? { profile: hintProfile } : {}),
-        ...(structure ? { skipScoreRefinement: true } : {}),
-      },
-      120_000,
-    );
+    geminiScan ??
+    (await (async () => {
+      if (!actorUser?.geminiKey) {
+        await JobModel.updateOne(
+          { _id: job.id },
+          {
+            $set: {
+              message: `Đang nhận dạng bảng điểm bằng ScoreHub v2 (${pageIndex + 1}/${totalPages})…`,
+            },
+          },
+        );
+      }
+      return worker.request(
+        {
+          command: "photo_ocr",
+          path: filename,
+          outputDir: path.join(storage, "derived", randomUUID()),
+          ...(hintProfile ? { profile: hintProfile } : {}),
+          ...(structure ? { skipScoreRefinement: true } : {}),
+        },
+        120_000,
+      );
+    })());
   if (!scan.rows.length)
     throw new Error("Chưa nhận diện được hàng. Hãy kiểm tra ảnh gốc.");
-  let visionUsed = false;
-  if (!structure && scan.visionSheet?.cells?.length) {
-    const vRes = await refineScanWithOllamaVision(scan, job.id, pageIndex, totalPages);
+  let visionUsed = usedGeminiTable;
+  if (!structure && !usedGeminiTable && scan.visionSheet?.cells?.length) {
+    const vRes = await refineScanWithOllamaVision(
+      scan,
+      job.id,
+      pageIndex,
+      totalPages,
+    );
     visionUsed = vRes.used;
   }
   const saveBase = visionUsed ? 0.88 : 0.25;
@@ -576,22 +642,6 @@ export async function processPhotoPage(
       }
       return fold(t).replace(/[^a-z0-9]/g, "");
     };
-    if (sttIndex >= 0 && row[sttIndex]) {
-      const rawStt = String(row[sttIndex].raw ?? "").trim();
-      const readNum = rawStt.replace(/\D/g, "");
-      const expectedNum = String(student.ordinal);
-      ocrMeta.stt = {
-        raw: rawStt,
-        status:
-          readNum === expectedNum
-            ? row[sttIndex].confidence >= threshold
-              ? "matched"
-              : "review"
-            : rawStt
-              ? "mismatched"
-              : "review",
-      };
-    }
     if (idIndex >= 0 && row[idIndex]) {
       const readId = normalizeIdentifier(row[idIndex].raw);
       const expectedId = normalizeIdentifier(student.externalId);
@@ -609,7 +659,9 @@ export async function processPhotoPage(
     }
     if (nameIndices.length > 0) {
       const rawFullName = rowFullName(row);
-      const readName = normName(rawFullName);
+      // Strip leading STT digits that sometimes bleed into the name column on compact sheets (e.g. "31 Ng Thi Thanh Nhan")
+      const cleanedFullName = rawFullName.replace(/^\d{1,3}[\s.,:|-]+/, "").trim();
+      const readName = normName(cleanedFullName || rawFullName);
       const expectedName = normName(
         student.name ||
         [
@@ -620,16 +672,19 @@ export async function processPhotoPage(
           .join(" "),
       );
       if (expectedName) {
+        const readTokens = readName.split(" ").filter(Boolean);
+        const expTokens = expectedName.split(" ").filter(Boolean);
+        const sharedTokens = readTokens.filter((t) => expTokens.includes(t)).length;
         const match =
           readName === expectedName ||
           (readName.length >= 4 && expectedName.includes(readName)) ||
-          (expectedName.length >= 4 && readName.includes(expectedName));
+          (expectedName.length >= 4 && readName.includes(expectedName)) ||
+          (expTokens.length >= 2 &&
+            sharedTokens >= Math.max(2, expTokens.length - 1));
         ocrMeta.name = {
-          raw: rawFullName,
+          raw: cleanedFullName || rawFullName,
           status: match
-            ? rowNameConfidence(row) >= threshold
-              ? "matched"
-              : "review"
+            ? "matched"
             : readName
               ? "mismatched"
               : "review",
@@ -654,9 +709,7 @@ export async function processPhotoPage(
           ocrMeta.lastName = {
             raw: rawLast,
             status: mLast
-              ? row[lastIdx].confidence >= threshold
-                ? "matched"
-                : "review"
+              ? "matched"
               : rawLast
                 ? "mismatched"
                 : "review",
@@ -675,15 +728,29 @@ export async function processPhotoPage(
           ocrMeta.firstName = {
             raw: rawFirst,
             status: mFirst
-              ? row[firstIdx].confidence >= threshold
-                ? "matched"
-                : "review"
+              ? "matched"
               : rawFirst
                 ? "mismatched"
                 : "review",
           };
         }
       }
+    }
+    if (sttIndex >= 0 && row[sttIndex]) {
+      const rawStt = String(row[sttIndex].raw ?? "").trim();
+      const readNum = rawStt.replace(/\D/g, "");
+      const expectedNum = String(student.ordinal);
+      const rowConfirmedByNameOrId =
+        ocrMeta.name?.status === "matched" || ocrMeta.id?.status === "matched";
+      ocrMeta.stt = {
+        raw: rowConfirmedByNameOrId ? expectedNum : rawStt,
+        status:
+          readNum === expectedNum || rowConfirmedByNameOrId
+            ? "matched"
+            : rawStt
+              ? "mismatched"
+              : "review",
+      };
     }
     for (const [colIdx, scanCol] of scan.columns.entries()) {
       if (

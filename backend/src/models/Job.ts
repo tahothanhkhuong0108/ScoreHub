@@ -4,6 +4,7 @@ import { defineModel, idField, schemaOptions, type RawDoc } from "./common";
 export interface JobDoc {
   id: string;
   ownerId: string;
+  createdByUserId?: string;
   classId: string;
   purpose?: string;
   threshold?: number;
@@ -25,6 +26,7 @@ const JobSchema = new Schema<RawDoc<JobDoc>>(
   {
     _id: idField(),
     ownerId: { type: String, required: true, index: true },
+    createdByUserId: { type: String },
     classId: { type: String, required: true, index: true },
     purpose: String,
     threshold: Number,

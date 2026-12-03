@@ -558,17 +558,22 @@ export function SettingsPage() {
             <section className="panel settings-panel">
               <div className="panel-heading">
                 <div>
-                  <h2>Gemini hỗ trợ đọc ô khó</h2>
-                  <p>Tùy chọn, chỉ chạy khi bạn chủ động gửi một ô điểm.</p>
+                  <h2>Gemini API nhận dạng nhanh</h2>
+                  <p>
+                    Khi đã lưu API key, hệ thống sẽ ưu tiên dùng Gemini đọc nhanh
+                    toàn trang bảng điểm (~8–12 giây/trang, chỉ trả về kết quả
+                    điểm, không cắt ảnh bằng chứng).
+                  </p>
                 </div>
                 <KeyRound size={21} />
               </div>
               <div className="notice">
                 <ShieldCheck size={18} />
                 <div>
-                  Chỉ gửi ảnh cắt của ô điểm sau khi bạn kiểm tra. Gói miễn phí
-                  có hạn mức và nội dung gửi có thể được dùng để cải thiện dịch
-                  vụ.{" "}
+                  Nếu bạn không nhập key hoặc hết hạn mức miễn phí trong ngày,
+                  hệ thống sẽ tự động chuyển về OCR Local miễn phí. Gói miễn phí
+                  có hạn mức và nội dung gửi có thể được Google dùng để cải
+                  thiện dịch vụ.{" "}
                   <a
                     href="https://ai.google.dev/gemini-api/terms"
                     target="_blank"
@@ -579,8 +584,8 @@ export function SettingsPage() {
                 </div>
               </div>
               <label>
-                Model
-                <input readOnly value="gemini-3.1-flash-lite" />
+                Model mặc định
+                <input readOnly value="gemini-3.5-flash-lite (tự động fallback nếu bận)" />
               </label>
               <label>
                 API key

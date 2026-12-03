@@ -126,7 +126,7 @@ export async function refineScanWithOllamaVision(
     {
       $set: {
         progressPercent: Math.min(95, Math.round(((pageIndex + 0.30) / totalPages) * 100)),
-        message: `AI Thị giác (${status.model}) đang phân tích ảnh lưới ${total} ô (lần đầu ~1 phút)…`,
+        message: `ScoreHub v2 đang tinh chỉnh ${total} ô viết tay (lần đầu ~1 phút)…`,
       },
     },
   );
@@ -154,7 +154,7 @@ export async function refineScanWithOllamaVision(
           {
             $set: {
               progressPercent: pct,
-              message: `AI Thị giác (${status.model}) đang phân tích ảnh lưới ${total} ô (${pct}%)…`,
+              message: `ScoreHub v2 đang tinh chỉnh ${total} ô viết tay (${pct}%)…`,
             },
           },
         );
@@ -192,7 +192,7 @@ export async function refineScanWithOllamaVision(
         {
           $set: {
             progressPercent: pct,
-            message: `AI Thị giác (${status.model}) đã đọc ${i + 1}/${total} ô (${pct}%)…`,
+            message: `ScoreHub v2 đã xử lý ${i + 1}/${total} ô (${pct}%)…`,
           },
         },
       );

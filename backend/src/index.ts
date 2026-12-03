@@ -80,7 +80,7 @@ import {
 export { setSmtpTransporterFactory };
 import { worker } from "./worker-client";
 import { drainQueue, recoverQueue, queueState } from "./queue";
-import { readGradeWithGemini, ProviderError } from "./gemini";
+import { readGradeWithGemini, testGeminiConnection, ProviderError } from "./gemini";
 import {
   createReportRun,
   getReportRun,
@@ -2031,6 +2031,7 @@ app.post(
     const job = cleanDoc(
       await JobModel.create({
         ownerId: req.ownerKey,
+        createdByUserId: req.user.id,
         classId: cls.id,
         purpose: body.pageIds?.length === 1 ? pages[0].photoPurpose : undefined,
         threshold: req.user.threshold,
@@ -2295,7 +2296,7 @@ app.post("/api/photo-jobs", uploads.array("files", 50), route(async (req, res) =
       pageIds.push(pageId);
     }
     await JobModel.updateOne({ _id: jobId }, { $setOnInsert: {
-      ownerId: req.ownerKey, classId, purpose: data.purpose, threshold: req.user.threshold,
+      ownerId: req.ownerKey, createdByUserId: req.user.id, classId, purpose: data.purpose, threshold: req.user.threshold,
       total: pageIds.length, pageIdsJson: JSON.stringify(pageIds),
     } }, { upsert: true });
     void drainQueue();
@@ -3650,20 +3651,8 @@ app.post(
   "/api/settings/gemini-test",
   route(async (req, res) => {
     check(req.user.geminiKey, "Chưa có API key.");
-    const response = await fetch(
-      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite",
-      {
-        headers: { "x-goog-api-key": decryptSecret(req.user.geminiKey!) },
-        signal: AbortSignal.timeout(15000),
-      },
-    );
-    check(
-      response.ok,
-      response.status === 429
-        ? "Gemini đang giới hạn truy cập."
-        : "API key chưa truy cập được model.",
-    );
-    res.json({ ok: true, message: "Kết nối Gemini thành công." });
+    const result = await testGeminiConnection(decryptSecret(req.user.geminiKey!));
+    res.json(result);
   }),
 );
 

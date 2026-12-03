@@ -56,7 +56,7 @@ export async function drainQueue() {
       }
       await JobModel.updateOne(
         { _id: job.id },
-        { $set: { status: "running", message: "Đang chuẩn bị OCR local…" } },
+        { $set: { status: "running", message: "Đang chuẩn bị nhận dạng bảng điểm…" } },
       );
       const pageIds = parseJson<string[]>(job.pageIdsJson, []),
         errors: string[] = job.error ? job.error.split("\n") : [];
