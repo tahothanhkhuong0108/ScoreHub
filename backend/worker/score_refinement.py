@@ -153,7 +153,16 @@ def _clean_cell_ink(crop, inset_frac_x=0.07, inset_frac_y=0.11):
     b_ch, _, r_ch = cv2.split(crop)
     blue_ink = (b_ch.astype("int16") - r_ch.astype("int16") > 14) & (gray < min(225.0, bg - 12.0))
     dark_level = min(172.0, max(70.0, bg - 32.0))
-    mask = ((gray < dark_level) | blue_ink).astype("uint8")
+    dark_non_blue = ((gray < dark_level) & (~blue_ink)).astype("uint8")
+    # Strip full-height vertical and full-width horizontal straight black table gridlines
+    # (never touches blue handwritten ink, prevents blank cells with shifted borders from reading as "1"/"0")
+    v_kern_len = max(12, int(round(h * 0.72)))
+    h_kern_len = max(12, int(round(w * 0.72)))
+    v_grid = cv2.morphologyEx(dark_non_blue, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_kern_len)))
+    h_grid = cv2.morphologyEx(dark_non_blue, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (h_kern_len, 1)))
+    grid_lines = cv2.dilate((v_grid | h_grid).astype("uint8"), np.ones((3, 3), dtype="uint8"), iterations=1)
+    grid_lines = (grid_lines > 0) & (~blue_ink)
+    mask = (((gray < dark_level) & (~grid_lines)) | blue_ink).astype("uint8")
 
     # 1. Strict interior blank check (prevents table borders / shadows on empty columns from triggering OCR)
     ix = min(max(4, int(round(w * inset_frac_x))), max(2, w // 5))
@@ -167,9 +176,9 @@ def _clean_cell_ink(crop, inset_frac_x=0.07, inset_frac_y=0.11):
     max_inner_h = 0
     for k in range(1, cnt_i):
         _, _, cw, ch, area = st_i[k]
-        if cw <= 3 and ch > ih * 0.65 and area < ch * 2.5:
+        if cw <= 4 and ch > ih * 0.65 and area < ch * 2.8:
             continue
-        if ch <= 3 and cw > iw * 0.65 and area < cw * 2.5:
+        if ch <= 4 and cw > iw * 0.65 and area < cw * 2.8:
             continue
         if area >= 6:
             inner_area += int(area)
@@ -178,17 +187,20 @@ def _clean_cell_ink(crop, inset_frac_x=0.07, inset_frac_y=0.11):
     if inner_area < 34 or max_inner_h < max(7, int(ih * 0.24)):
         return None
 
-    # 2. Erase ONLY thin straight border lines hugging outer 3px of the full unclipped crop
+    # 2. Erase detected straight gridlines and thin outer-3px border fragments on the full unclipped crop
     clean = crop.copy()
+    bg_val = int(min(255, round(bg)))
+    if np.any(grid_lines):
+        clean[grid_lines] = bg_val
     cnt_f, lbl_f, st_f, _ = cv2.connectedComponentsWithStats(mask)
     keep_mask = np.zeros_like(mask)
     boxes = []
     for k in range(1, cnt_f):
         x, y, cw, ch, area = st_f[k]
-        is_v = (x <= 3 or x + cw >= w - 3) and cw <= 4 and ch > h * 0.55
-        is_h = (y <= 3 or y + ch >= h - 3) and ch <= 4 and cw > w * 0.50
+        is_v = (x <= 3 or x + cw >= w - 3) and cw <= 5 and ch > h * 0.55
+        is_h = (y <= 3 or y + ch >= h - 3) and ch <= 5 and cw > w * 0.50
         if is_v or is_h:
-            clean[lbl_f == k] = int(min(255, round(bg)))
+            clean[lbl_f == k] = bg_val
             continue
         if area >= 4:
             keep_mask[lbl_f == k] = 1

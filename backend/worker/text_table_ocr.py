@@ -660,28 +660,47 @@ def _compute_perspective_rectification(headers, boxes, slope, intercept, footer_
     min_y_margin = max(14.0, hdr_h * 0.55)
     role_map = {c["role"]: c for c in headers}
 
-    # Track ID rail and Date rail (highest precision vertical rails)
-    id_rail = []
+    # Track left rail (studentId, fallback ordinal STT) and right rail (birthDate, fallback score:midterm)
+    left_rail, c_l = [], None
     if "studentId" in role_map:
         c = role_map["studentId"]
-        id_rail = _track_column_rail(
+        left_rail = _track_column_rail(
             boxes, c["cx"], y_hdr, footer_y_rel,
             lambda b: _is_student_id_text(b["text"]),
             max(85.0, (c["x1"] - c["x0"]) * 0.95), min_y_margin,
         )
-    dt_rail = []
+        c_l = c
+    if len(left_rail) < 3 and "ordinal" in role_map:
+        c = role_map["ordinal"]
+        left_rail = _track_column_rail(
+            boxes, c["cx"], y_hdr, footer_y_rel,
+            lambda b: _is_small_int(b["text"]),
+            max(55.0, (c["x1"] - c["x0"]) * 1.1), min_y_margin,
+        )
+        c_l = c
+
+    right_rail, c_r = [], None
     if "birthDate" in role_map:
         c = role_map["birthDate"]
-        dt_rail = _track_column_rail(
+        right_rail = _track_column_rail(
             boxes, c["cx"], y_hdr, footer_y_rel,
             lambda b: _is_date_text(b["text"]),
             max(85.0, (c["x1"] - c["x0"]) * 0.95), min_y_margin,
         )
+        c_r = c
+    if len(right_rail) < 3 and "score:midterm" in role_map:
+        c = role_map["score:midterm"]
+        right_rail = _track_column_rail(
+            boxes, c["cx"], y_hdr, footer_y_rel,
+            lambda b: bool(re.search(r"[0-9]", str(b["text"]))),
+            max(65.0, (c["x1"] - c["x0"]) * 1.15), min_y_margin,
+        )
+        c_r = c
 
     # Use true 4-corner perspective homography whenever both rails span >= 3 rows & >= 140px
     H_raw = None
-    if len(id_rail) >= 3 and len(dt_rail) >= 3:
-        c_l, c_r = role_map["studentId"], role_map["birthDate"]
+    if len(left_rail) >= 3 and len(right_rail) >= 3 and c_l is not None and c_r is not None:
+        id_rail, dt_rail = left_rail, right_rail
         ys_l = np.array([r[1]["cy"] for r in id_rail], dtype="float64")
         xs_l = np.array([r[1]["cx"] for r in id_rail], dtype="float64")
         ys_r = np.array([r[1]["cy"] for r in dt_rail], dtype="float64")

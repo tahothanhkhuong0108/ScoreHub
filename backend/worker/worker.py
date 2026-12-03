@@ -27,7 +27,7 @@ def grade(text):
     if folded in ('cd', 'chuadat'):
         return 'CĐ'
     cleaned = raw.replace(' ', '').replace(',', '.').rstrip('+-')
-    if not re.fullmatch(r'\d+(?:\.\d+)?', cleaned):
+    if not re.fullmatch(r'\d+(?:\.\d{1,3})?', cleaned):
         return None
     try:
         value = Decimal(cleaned)
