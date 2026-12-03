@@ -1,6 +1,6 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { saveDerived, storage } from "./files";
+import { storage } from "./files";
 import {
   ClassModel,
   JobModel,
@@ -29,6 +29,7 @@ export async function processPhotoPage(
   filename: string,
   pageIndex = 0,
   totalPages = 1,
+  jobState: { v1Exhausted?: boolean } = {},
 ) {
   const cls = await ClassModel.findById(job.classId).orFail();
   const structure = job.purpose === "structure";
@@ -72,7 +73,7 @@ export async function processPhotoPage(
   )
     .select({ geminiKey: 1 })
     .lean();
-  if (actorUser?.geminiKey) {
+  if (actorUser?.geminiKey && !jobState.v1Exhausted) {
     try {
       const apiKey = decryptSecret(actorUser.geminiKey);
       if (apiKey) {
@@ -95,15 +96,20 @@ export async function processPhotoPage(
       }
     } catch (err: any) {
       console.warn(
-        "[GeminiTable] Falling back to local OCR:",
+        "[ScoreHub v1] Falling back to ScoreHub v2:",
         err?.message || err,
       );
+      const isQuota = err?.status === 429;
+      if (isQuota || err?.status === 401 || err?.status === 403) {
+        jobState.v1Exhausted = true;
+      }
       await JobModel.updateOne(
         { _id: job.id },
         {
           $set: {
-            message:
-              "ScoreHub v1 đã hết lượt trong ngày — đang chuyển qua ScoreHub v2…",
+            message: isQuota
+              ? "ScoreHub v1 đã hết lượt trong ngày — đang chuyển qua ScoreHub v2…"
+              : "ScoreHub v1 đang bận — đang chuyển qua ScoreHub v2…",
           },
         },
       );
@@ -112,7 +118,7 @@ export async function processPhotoPage(
   const scan: ReportScanWithVision =
     geminiScan ??
     (await (async () => {
-      if (!actorUser?.geminiKey) {
+      if (!actorUser?.geminiKey || jobState.v1Exhausted) {
         await JobModel.updateOne(
           { _id: job.id },
           {
@@ -127,6 +133,7 @@ export async function processPhotoPage(
           command: "photo_ocr",
           path: filename,
           outputDir: path.join(storage, "derived", randomUUID()),
+          skipRowCrops: true,
           ...(hintProfile ? { profile: hintProfile } : {}),
           ...(structure ? { skipScoreRefinement: true } : {}),
         },

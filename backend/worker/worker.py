@@ -459,32 +459,33 @@ def dispatch(payload):
             import cv2, numpy as np
             image = ImageOps.exif_transpose(original).convert('RGB')
             bgr = cv2.cvtColor(np.asarray(image), cv2.COLOR_RGB2BGR)
-            for i, row in enumerate(scan['rows']):
-                polys = [cell['polygon'] for cell in row if cell.get('polygon') and len(cell['polygon']) == 4]
-                if not polys:
-                    continue
-                first_p = np.asarray(polys[0], dtype='float32') * [image.width, image.height]
-                last_p = np.asarray(polys[-1], dtype='float32') * [image.width, image.height]
-                quad = np.array([first_p[0], last_p[1], last_p[2], first_p[3]], dtype='float32')
-                top_vec = quad[1] - quad[0]
-                tilt_deg = abs(float(np.degrees(np.arctan2(top_vec[1], top_vec[0]))))
-                filename = out / f'row-{i}.jpg'
-                if tilt_deg > 0.6:
-                    rw = max(20, int(round(max(np.linalg.norm(quad[1] - quad[0]), np.linalg.norm(quad[2] - quad[3])))))
-                    rh = max(12, int(round(max(np.linalg.norm(quad[3] - quad[0]), np.linalg.norm(quad[2] - quad[1])))))
-                    pad = max(3, int(round(rh * 0.15)))
-                    dst = np.array([[pad, pad], [rw + pad - 1, pad], [rw + pad - 1, rh + pad - 1], [pad, rh + pad - 1]], dtype='float32')
-                    M = cv2.getPerspectiveTransform(quad, dst)
-                    warped = cv2.warpPerspective(bgr, M, (rw + 2 * pad, rh + 2 * pad), borderValue=(255, 255, 255))
-                    cv2.imwrite(str(filename), warped)
-                else:
-                    points = [p for poly in polys for p in poly]
-                    box = (max(0, int(min(p[0] for p in points)*image.width)),
-                           max(0, int(min(p[1] for p in points)*image.height)),
-                           min(image.width, int(max(p[0] for p in points)*image.width)+1),
-                           min(image.height, int(max(p[1] for p in points)*image.height)+1))
-                    image.crop(box).save(filename)
-                scan.setdefault('rowCrops', {})[str(i)] = str(filename)
+            if not payload.get('skipRowCrops'):
+                for i, row in enumerate(scan['rows']):
+                    polys = [cell['polygon'] for cell in row if cell.get('polygon') and len(cell['polygon']) == 4]
+                    if not polys:
+                        continue
+                    first_p = np.asarray(polys[0], dtype='float32') * [image.width, image.height]
+                    last_p = np.asarray(polys[-1], dtype='float32') * [image.width, image.height]
+                    quad = np.array([first_p[0], last_p[1], last_p[2], first_p[3]], dtype='float32')
+                    top_vec = quad[1] - quad[0]
+                    tilt_deg = abs(float(np.degrees(np.arctan2(top_vec[1], top_vec[0]))))
+                    filename = out / f'row-{i}.jpg'
+                    if tilt_deg > 0.6:
+                        rw = max(20, int(round(max(np.linalg.norm(quad[1] - quad[0]), np.linalg.norm(quad[2] - quad[3])))))
+                        rh = max(12, int(round(max(np.linalg.norm(quad[3] - quad[0]), np.linalg.norm(quad[2] - quad[1])))))
+                        pad = max(3, int(round(rh * 0.15)))
+                        dst = np.array([[pad, pad], [rw + pad - 1, pad], [rw + pad - 1, rh + pad - 1], [pad, rh + pad - 1]], dtype='float32')
+                        M = cv2.getPerspectiveTransform(quad, dst)
+                        warped = cv2.warpPerspective(bgr, M, (rw + 2 * pad, rh + 2 * pad), borderValue=(255, 255, 255))
+                        cv2.imwrite(str(filename), warped)
+                    else:
+                        points = [p for poly in polys for p in poly]
+                        box = (max(0, int(min(p[0] for p in points)*image.width)),
+                               max(0, int(min(p[1] for p in points)*image.height)),
+                               min(image.width, int(max(p[0] for p in points)*image.width)+1),
+                               min(image.height, int(max(p[1] for p in points)*image.height)+1))
+                        image.crop(box).save(filename)
+                    scan.setdefault('rowCrops', {})[str(i)] = str(filename)
 
             # Build ONE single labeled contact-sheet PNG of all uncertain non-blank score cells (up to 36 cells).
             # Because Ollama caches the image tokens in KV cache across identical-prefix prompts, querying #1..#N

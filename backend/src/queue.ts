@@ -62,6 +62,7 @@ export async function drainQueue() {
         errors: string[] = job.error ? job.error.split("\n") : [];
       let written = job.written ?? 0, skipped = job.skipped ?? 0, review = job.needsReview ?? 0;
       let cancelled = false;
+      const jobState = { v1Exhausted: false };
       for (let index = job.completed; index < pageIds.length; index++) {
         const freshJob = await JobModel.findById(job.id).select({ status: 1 }).lean();
         if (!freshJob || freshJob.status !== "running") {
@@ -103,6 +104,7 @@ export async function drainQueue() {
               assetPath(asset),
               index,
               pageIds.length,
+              jobState,
             );
             written += counts.written; skipped += counts.skipped; review += counts.review;
             const pct = Math.round(((index + 1) / pageIds.length) * 100);

@@ -2033,7 +2033,7 @@ app.post(
         ownerId: req.ownerKey,
         createdByUserId: req.user.id,
         classId: cls.id,
-        purpose: body.pageIds?.length === 1 ? pages[0].photoPurpose : undefined,
+        purpose: pages.find((p) => p.photoPurpose)?.photoPurpose,
         threshold: req.user.threshold,
         pageIdsJson: JSON.stringify(pages.map((p) => p.id)),
         total: pages.length,

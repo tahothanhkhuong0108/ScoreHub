@@ -18,7 +18,6 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
-  ChevronRight,
   Columns2,
   FileSpreadsheet,
   GraduationCap,
