@@ -975,7 +975,7 @@ label.email-check-wrap input[type="checkbox"] {
   color: #087b63;
 }
 
-.score-status-pill.empty {
+.score-status-pill.ungraded {
   background: #f3f4f6;
   color: #6b7280;
 }
@@ -1049,6 +1049,7 @@ label.email-excel-toggle input[type="checkbox"] {
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  flex-shrink: 0;
   padding: 13px 22px;
   border-top: 1px solid #e5ece8;
   background: #fafcfb;

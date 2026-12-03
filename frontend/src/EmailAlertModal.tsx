@@ -843,7 +843,7 @@ export function EmailAlertModal({
                                   </td>
                                   <td className="status-col">
                                     <span
-                                      className={`score-status-pill ${isLow ? "low" : isMid ? "mid" : isHigh ? "high" : "empty"}`}
+                                      className={`score-status-pill ${isLow ? "low" : isMid ? "mid" : isHigh ? "high" : "ungraded"}`}
                                     >
                                       {isLow
                                         ? "Dưới 5 · Cần cải thiện"
