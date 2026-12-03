@@ -5902,6 +5902,39 @@ code {
   background: #f4fbf7 !important;
 }
 
+.meta-cell-entered {
+  background: #eef6ff !important;
+}
+
+.meta-cell-entered .grade-single-value {
+  color: #1d4ed8;
+  font-weight: 600;
+}
+
+.grade-entered-pill {
+  display: inline-block;
+  font-size: 10px;
+  line-height: 1.25;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.meta-tick-btn.is-entered {
+  border-color: #93c5fd;
+  color: #1d4ed8;
+  background: #eff6ff;
+}
+
+.meta-tick-btn.is-entered:hover:not(:disabled) {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
 .meta-cell-mismatched {
   background: #fff5f5 !important;
 }

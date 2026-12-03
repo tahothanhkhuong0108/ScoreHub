@@ -406,6 +406,11 @@ def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recogni
             if len(r) > id_i and sum(ch.isdigit() for ch in str(r[id_i].get("raw", ""))) >= 4
         )
 
+    def _score_col_count(scan_obj):
+        if not scan_obj:
+            return 0
+        return sum(1 for c in scan_obj.get("columns", []) if c["role"].startswith("score:"))
+
     has_good_grid = (
         result is not None
         and bool(result.get("rows"))
@@ -425,10 +430,7 @@ def scan_report_image(payload, *, preprocess, detect_grid, line_centers, recogni
             result is None
             or not result.get("rows")
             or _valid_id_count(text_scan) > _valid_id_count(result)
-            or (
-                any(c["role"].startswith("score:") for c in text_scan.get("columns", []))
-                and not any(c["role"].startswith("score:") for c in result.get("columns", []))
-            )
+            or _score_col_count(text_scan) > _score_col_count(result)
         ):
             return text_scan
 

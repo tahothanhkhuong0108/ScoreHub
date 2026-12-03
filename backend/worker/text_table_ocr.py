@@ -89,6 +89,23 @@ def _is_small_int(text):
     return bool(re.fullmatch(r"\s*[0-9]{1,3}[.)]?\s*", str(text)))
 
 
+def _is_name_text(text):
+    raw = str(text).strip()
+    if len(raw) < 5 or len(raw) > 42:
+        return False
+    if _is_footer_text(raw) or _is_date_text(raw) or _is_student_id_text(raw):
+        return False
+    if any(ch.isdigit() for ch in raw):
+        return False
+    words = re.findall(r"[A-Za-zÀ-ỹ]{2,}", raw)
+    if len(words) < 2:
+        return False
+    key = _fold_key(raw)
+    if any(tok in key for tok in ("hovaten", "ngaysinh", "mahocsinh", "sodiem", "hocky", "hocki", "monhoc", "truong", "namhoc", "bangdiem", "danhgia")):
+        return False
+    return True
+
+
 def _rotate_90(image, deg):
     h, w = image.shape[:2]
     deg = int(deg) % 360
@@ -325,12 +342,19 @@ def _fit_header_line(candidates, img_w, img_h):
             roles = {c["role"] for c in chosen}
             has_id = ("studentId" in roles) or ("ordinal" in roles)
             has_score = any(r.startswith("score:") for r in roles)
-            has_meta = ("studentName" in roles) and ("birthDate" in roles)
-            if len(chosen) < 2 or not (has_id or has_meta):
+            has_meta = ("studentName" in roles) or ("birthDate" in roles)
+            if len(chosen) < 2:
                 continue
             if not (has_score or (has_id and has_meta)):
                 continue
-            score = len(chosen) * 3.0 + (2.5 if has_score else 0.0) + (2.0 if "studentId" in roles else 0.0) + sum(c["conf"] for c in chosen) * 0.3
+            score = (
+                len(chosen) * 3.0
+                + (2.5 if has_score else 0.0)
+                + (2.0 if "studentId" in roles else 0.0)
+                + (1.2 if has_id else 0.0)
+                + (1.0 if has_meta else 0.0)
+                + sum(c["conf"] for c in chosen) * 0.3
+            )
             if best is None or score > best[0]:
                 best = (score, slope, intercept, chosen)
     if best is None:
@@ -463,29 +487,65 @@ def _complete_missing_headers(headers, boxes, slope, intercept):
                 headers.sort(key=lambda c: c["cx"])
                 roles = [c["role"] for c in headers]
 
-    # 0. Recover missing studentName when studentId and birthDate have a wide gap with name text between them
-    if "studentId" in roles and "birthDate" in roles and "studentName" not in roles:
-        idx_id = roles.index("studentId")
-        idx_dt = roles.index("birthDate")
-        if idx_dt == idx_id + 1:
-            id_c, dt_c = headers[idx_id], headers[idx_dt]
-            gap = dt_c["cx"] - id_c["cx"]
-            if gap > max(150.0, (id_c["x1"] - id_c["x0"]) * 2.0):
-                nx = (id_c["cx"] + dt_c["cx"]) / 2.0
-                headers.insert(idx_dt, _make_hdr("studentName", "Họ và tên học sinh", nx, gap * 0.55, id_c["h"]))
-                roles = [c["role"] for c in headers]
+    # 0. Recover missing studentName from actual name data boxes (works with OR without studentId/birthDate!)
+    if "studentName" not in roles:
+        if "studentId" in roles and "birthDate" in roles:
+            idx_id = roles.index("studentId")
+            idx_dt = roles.index("birthDate")
+            if idx_dt == idx_id + 1:
+                id_c, dt_c = headers[idx_id], headers[idx_dt]
+                gap = dt_c["cx"] - id_c["cx"]
+                if gap > max(150.0, (id_c["x1"] - id_c["x0"]) * 2.0):
+                    nx = (id_c["cx"] + dt_c["cx"]) / 2.0
+                    headers.insert(idx_dt, _make_hdr("studentName", "Họ và tên học sinh", nx, gap * 0.55, id_c["h"]))
+                    roles = [c["role"] for c in headers]
+        if "studentName" not in roles:
+            first_score_x = min(
+                (c["x0"] for c in headers if c["role"].startswith("score:")),
+                default=float("inf"),
+            )
+            name_cands = [
+                b for b in boxes
+                if _is_name_text(b["text"])
+                and (b["cy"] - (slope * b["cx"] + intercept)) > hdr_h_med * 0.5
+                and b["cx"] < first_score_x
+            ]
+            if len(name_cands) >= 3:
+                name_cands.sort(key=lambda b: b["cy"])
+                top_names = name_cands[:min(10, len(name_cands))]
+                nx0 = float(np.percentile([b["x0"] for b in top_names], 15))
+                nx1 = float(np.percentile([b["x1"] for b in top_names], 85))
+                nx = (nx0 + nx1) / 2.0
+                nw = max(110.0, nx1 - nx0)
+                if not any(abs(c["cx"] - nx) < nw * 0.45 for c in headers):
+                    headers.append(_make_hdr("studentName", "Họ và tên học sinh", nx, nw, hdr_h_med))
+                    headers.sort(key=lambda c: c["cx"])
+                    roles = [c["role"] for c in headers]
 
-    # 0b. Recover missing ĐĐGtx when birthDate and ĐĐGgk/ĐĐGck/ĐTB mhk have a wide gap between them (e.g. page 2 back sheets!)
-    if "birthDate" in roles and "score:regular:1" not in roles:
-        idx_dt = roles.index("birthDate")
-        next_sc_idx = next((k for k in range(idx_dt + 1, len(roles)) if roles[k].startswith("score:")), -1)
-        if next_sc_idx == idx_dt + 1:
-            dt_c, sc_c = headers[idx_dt], headers[next_sc_idx]
-            gap = sc_c["cx"] - dt_c["cx"]
-            if gap > max(180.0, (dt_c["x1"] - dt_c["x0"]) * 1.9):
-                tx_x = (dt_c["cx"] + sc_c["cx"]) / 2.0
-                headers.insert(next_sc_idx, _make_hdr("score:regular:1", "ĐĐGtx", tx_x, gap * 0.65, dt_c["h"]))
-                roles = [c["role"] for c in headers]
+    # 0b. Recover missing ĐĐGtx between rightmost metadata col (birthDate / studentName / studentId / ordinal)
+    # and the first narrow score col (ĐĐGgk / ĐĐGck / ĐTB mhk) — handles sheets with OR without birthDate!
+    if "score:regular:1" not in roles:
+        next_sc_idx = next((k for k, r in enumerate(roles) if r.startswith("score:")), -1)
+        if next_sc_idx >= 1:
+            meta_c = headers[next_sc_idx - 1]
+            sc_c = headers[next_sc_idx]
+            if meta_c["role"] in ("birthDate", "studentName", "studentId", "ordinal"):
+                # Estimate narrow score column width from adjacent score headers if available
+                narrow_w = None
+                if next_sc_idx + 1 < len(headers) and roles[next_sc_idx + 1].startswith("score:"):
+                    narrow_w = abs(headers[next_sc_idx + 1]["cx"] - sc_c["cx"])
+                if not narrow_w or narrow_w < 30.0:
+                    narrow_w = max(55.0, (sc_c["x1"] - sc_c["x0"]) * 1.35)
+                tx_left_est = meta_c["x1"] + 6.0
+                tx_right_est = sc_c["cx"] - narrow_w * 0.52
+                gap_span = tx_right_est - tx_left_est
+                if gap_span >= max(130.0, narrow_w * 2.0):
+                    tx_x = (tx_left_est + tx_right_est) / 2.0
+                    headers.insert(
+                        next_sc_idx,
+                        _make_hdr("score:regular:1", "ĐĐGtx", tx_x, gap_span * 0.85, meta_c["h"]),
+                    )
+                    roles = [c["role"] for c in headers]
 
     # 1. Recover missing ĐĐGgk and/or ĐĐGck between ĐĐGtx and ĐTB mhk (standard THCS 8-col layout)
     if "score:regular:1" in roles and "score:average" in roles:
@@ -541,20 +601,20 @@ def _complete_missing_headers(headers, boxes, slope, intercept):
                 headers.insert(idx_ck + 1, _make_hdr("score:average", "ĐTB mhk", avg_x, gw, ck_c["h"]))
                 roles = [c["role"] for c in headers]
 
-    # 2. Recover missing STT when a clean column of small sequential integers sits left of studentId
-    if "ordinal" not in roles and roles and roles[0] == "studentId":
-        id_col = headers[0]
-        id_w = max(45.0, id_col["x1"] - id_col["x0"])
+    # 2. Recover missing STT when a clean column of small sequential integers sits left of studentId or studentName
+    if "ordinal" not in roles and roles and roles[0] in ("studentId", "studentName"):
+        left_col = headers[0]
+        ref_w = min(130.0, max(45.0, left_col["x1"] - left_col["x0"]))
         left_nums = []
         for b in boxes:
             y_hdr = slope * b["cx"] + intercept
-            if b["cy"] <= y_hdr + id_col["h"] * 0.4:
+            if b["cy"] <= y_hdr + left_col["h"] * 0.4:
                 continue
-            if _is_small_int(b["text"]) and (id_col["x0"] - id_w * 1.45) <= b["cx"] <= (id_col["x0"] - 4.0):
+            if _is_small_int(b["text"]) and (left_col["x0"] - ref_w * 1.6) <= b["cx"] <= (left_col["x0"] - 4.0):
                 left_nums.append(b)
         if len(left_nums) >= 3:
             sx = float(np.median([b["cx"] for b in left_nums[:8]]))
-            headers.insert(0, _make_hdr("ordinal", "STT", sx, 40.0, id_col["h"]))
+            headers.insert(0, _make_hdr("ordinal", "STT", sx, 40.0, left_col["h"]))
     return headers
 
 
@@ -848,7 +908,7 @@ def _evaluate_orientation(bgr, base_deg, detect_text, column_role):
     above_data = 0
     below_data = 0
     for b in boxes:
-        if _is_student_id_text(b["text"]) or _is_date_text(b["text"]):
+        if _is_student_id_text(b["text"]) or _is_date_text(b["text"]) or _is_name_text(b["text"]):
             if b["cy"] < y_hdr(b["cx"]) - 20.0:
                 above_data += 1
             elif b["cy"] > y_hdr(b["cx"]) + 15.0:
@@ -1031,6 +1091,13 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
                     float(np.percentile([b["u0"] for b in near], 10)) - 10.0,
                     float(np.percentile([b["u1"] for b in near], 90)) + 10.0,
                 ]
+        elif c["role"] == "studentName":
+            near = [b for b in data_boxes if _is_name_text(b["text"]) and abs(b["u"] - c["u"]) < max(160.0, (c["u1"] - c["u0"]) * 1.1)]
+            if len(near) >= 2:
+                col_bounds[i] = [
+                    float(np.percentile([b["u0"] for b in near], 10)) - 6.0,
+                    float(np.percentile([b["u1"] for b in near], 95)) + 12.0,
+                ]
 
     # Resolve contiguous non-overlapping column edges [edges[0] .. edges[n_cols]]
     edges = [0.0] * (n_cols + 1)
@@ -1047,6 +1114,10 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
         # Wide column next to narrow typed column: hug the narrow column's actual data edge!
         if r_left in ("studentId", "birthDate", "ordinal") and r_right in ("studentName", "score:regular:1"):
             edge = col_bounds[i][1] + 2.0
+            if edge >= u_centers[i + 1]:
+                edge = (u_centers[i] + u_centers[i + 1]) / 2.0
+        elif r_left == "studentName" and r_right == "score:regular:1":
+            edge = col_bounds[i][1] + 4.0
             if edge >= u_centers[i + 1]:
                 edge = (u_centers[i] + u_centers[i + 1]) / 2.0
         elif r_left in ("studentName", "score:regular:1") and r_right in ("birthDate", "score:midterm", "score:endterm", "score:average"):

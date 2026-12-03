@@ -1288,10 +1288,14 @@ export function ClassPage() {
                           const displayValue =
                             cell.finalGrade ?? cell.expectedValue ?? "";
                           const isEditing = editingCell?.id === cell.id;
-                          const tdTint =
-                            cell.status === "matched" ||
-                            cell.status === "mismatched" ||
-                            cell.status === "review"
+                          const isNewlyEntered = Boolean(
+                            cell.ocrFilledBlank && cell.pendingVerification,
+                          );
+                          const tdTint = isNewlyEntered
+                            ? "meta-cell-entered"
+                            : cell.status === "matched" ||
+                                cell.status === "mismatched" ||
+                                cell.status === "review"
                               ? `meta-cell-${cell.status}`
                               : "";
                           return (
@@ -1299,11 +1303,13 @@ export function ClassPage() {
                               key={colKey}
                               className={`score-td ${tdTint} ${cell.pendingVerification ? "ai-entry-cell" : ""}`.trim()}
                               title={
-                                cell.revision?.rawText
-                                  ? `OCR đọc: ${cell.revision.rawText}${cell.pendingVerification ? " (điểm nhập từ ảnh, chờ đối chiếu)" : ""}`
-                                  : cell.pendingVerification
-                                    ? "Điểm nhập từ ảnh, chờ đối chiếu"
-                                    : undefined
+                                isNewlyEntered
+                                  ? `Ô trống vừa được nhập tạm từ ảnh (${displayValue}). Bấm ✓ hoặc Xác nhận tất cả để lưu, hoặc Hủy tất cả để bỏ.`
+                                  : cell.revision?.rawText
+                                    ? `OCR đọc: ${cell.revision.rawText}${cell.pendingVerification ? " (đối chiếu từ ảnh, chờ xác nhận)" : ""}`
+                                    : cell.pendingVerification
+                                      ? "Điểm nhập từ ảnh, chờ đối chiếu"
+                                      : undefined
                               }
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -1360,40 +1366,48 @@ export function ClassPage() {
                                           ? `${cell.revision.value}?`
                                           : "—"}
                                     </span>
-                                    {displayValue !== "" &&
-                                      cell.revision?.value != null &&
-                                      cell.revision.value !== displayValue &&
-                                      (cell.status === "mismatched" ||
-                                        cell.status === "review") && (
-                                        <button
-                                          type="button"
-                                          className="grade-ocr-suggest"
-                                          title={`Ảnh vừa quét: ${cell.revision.value} (lệch điểm hệ thống ${displayValue}). Bấm để áp dụng điểm vừa quét.`}
-                                          disabled={saveCell.isPending}
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            saveCell.mutate({
-                                              cellId: cell.id,
-                                              value: cell.revision!.value!,
-                                            });
-                                          }}
-                                        >
-                                          Ảnh: {cell.revision.value}
-                                        </button>
+                                      {isNewlyEntered && displayValue !== "" && (
+                                        <span className="grade-entered-pill">
+                                          Mới nhập
+                                        </span>
                                       )}
-                                  </div>
-                                  {cell.status === "review" ||
-                                  cell.status === "mismatched" ||
-                                  (displayValue === "" &&
-                                    cell.revision?.value != null) ? (
-                                    <button
-                                      type="button"
-                                      className={`meta-tick-btn ${cell.status === "mismatched" ? "is-mismatched" : ""}`}
-                                      title={
-                                        cell.status === "mismatched"
-                                          ? "Xác nhận số trên bảng đúng (OCR nhận dạng sai)"
-                                          : "Xác nhận đúng điểm"
-                                      }
+                                      {displayValue !== "" &&
+                                        cell.revision?.value != null &&
+                                        cell.revision.value !== displayValue &&
+                                        (cell.status === "mismatched" ||
+                                          cell.status === "review") && (
+                                          <button
+                                            type="button"
+                                            className="grade-ocr-suggest"
+                                            title={`Ảnh vừa quét: ${cell.revision.value} (lệch điểm hệ thống ${displayValue}). Bấm để áp dụng điểm vừa quét.`}
+                                            disabled={saveCell.isPending}
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              saveCell.mutate({
+                                                cellId: cell.id,
+                                                value: cell.revision!.value!,
+                                              });
+                                            }}
+                                          >
+                                            Ảnh: {cell.revision.value}
+                                          </button>
+                                        )}
+                                    </div>
+                                    {isNewlyEntered ||
+                                    cell.status === "review" ||
+                                    cell.status === "mismatched" ||
+                                    (displayValue === "" &&
+                                      cell.revision?.value != null) ? (
+                                      <button
+                                        type="button"
+                                        className={`meta-tick-btn ${cell.status === "mismatched" ? "is-mismatched" : isNewlyEntered ? "is-entered" : ""}`}
+                                        title={
+                                          isNewlyEntered
+                                            ? "Xác nhận điểm vừa nhập từ ảnh"
+                                            : cell.status === "mismatched"
+                                              ? "Xác nhận số trên bảng đúng (OCR nhận dạng sai)"
+                                              : "Xác nhận đúng điểm"
+                                        }
                                       aria-label={
                                         cell.status === "mismatched"
                                           ? "Xác nhận số trên bảng đúng"
