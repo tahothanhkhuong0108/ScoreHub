@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CheckCircle2,
@@ -7,8 +8,10 @@ import {
   KeyRound,
   LoaderCircle,
   LockKeyhole,
+  Mail,
   RefreshCw,
   Save,
+  Send,
   Settings2,
   ShieldCheck,
   UserRound,
@@ -16,13 +19,29 @@ import {
 import { api, patch, post } from "./api";
 import { useUser } from "./App";
 import { useToast, ErrorBox } from "./ui";
+import "./email-alert.css";
 export function SettingsPage() {
   const user = useUser(),
     toast = useToast(),
     client = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const initialTab = searchParams.get("tab") || "profile";
   const [threshold, setThreshold] = useState(user.threshold),
     [key, setKey] = useState(""),
-    [tab, setTab] = useState("profile");
+    [smtpEmail, setSmtpEmail] = useState(user.smtpEmail || ""),
+    [smtpAppPassword, setSmtpAppPassword] = useState(""),
+    [smtpSenderName, setSmtpSenderName] = useState(
+      user.smtpSenderName || user.name || "",
+    ),
+    [tab, setTabState] = useState(
+      ["profile", "ocr", "smtp", "gemini", "security"].includes(initialTab)
+        ? initialTab
+        : "profile",
+    );
+  function setTab(next: string) {
+    setTabState(next);
+    setSearchParams(next === "profile" ? {} : { tab: next }, { replace: true });
+  }
   const health = useQuery({
     queryKey: ["worker-health"],
     queryFn: () => api<any>("/settings/health"),
@@ -41,6 +60,20 @@ export function SettingsPage() {
   });
   const test = useMutation({
     mutationFn: () => post("/settings/gemini-test"),
+    onSuccess: (d) => toast(d.message),
+    onError: (e) => toast(e.message, true),
+  });
+  const testSmtp = useMutation({
+    mutationFn: () =>
+      post<{ ok: boolean; message: string }>("/settings/smtp-test", {
+        ...(smtpEmail.trim() ? { smtpEmail: smtpEmail.trim() } : {}),
+        ...(smtpAppPassword.trim()
+          ? { smtpAppPassword: smtpAppPassword.trim() }
+          : {}),
+        ...(smtpSenderName.trim()
+          ? { smtpSenderName: smtpSenderName.trim() }
+          : {}),
+      }),
     onSuccess: (d) => toast(d.message),
     onError: (e) => toast(e.message, true),
   });
@@ -80,6 +113,7 @@ export function SettingsPage() {
           {[
             { id: "profile", label: "Hồ sơ tài khoản", icon: UserRound },
             { id: "ocr", label: "Nhận dạng & kiểm duyệt", icon: Cpu },
+            { id: "smtp", label: "Email & Google SMTP", icon: Mail },
             { id: "gemini", label: "Gemini hỗ trợ", icon: KeyRound },
             { id: "security", label: "Bảo mật", icon: LockKeyhole },
           ].map(({ id, label, icon: Icon }) => (
@@ -273,6 +307,176 @@ export function SettingsPage() {
                 </div>
               </section>
             </>
+          )}
+          {tab === "smtp" && (
+            <section className="panel settings-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Gửi email qua Google SMTP</h2>
+                  <p>
+                    Dùng tài khoản Gmail cá nhân và Google App Password để gửi
+                    phiếu báo điểm kèm file Excel cho học sinh dưới 5 điểm.
+                  </p>
+                </div>
+                <span
+                  className={`badge ${user.hasSmtpConfig ? "matched" : "pending"}`}
+                >
+                  {user.hasSmtpConfig ? "Đã cấu hình" : "Chưa cấu hình"}
+                </span>
+              </div>
+
+              <div className="smtp-guide-box">
+                <div className="smtp-guide-head">
+                  <strong>
+                    <ShieldCheck size={16} /> Cách lấy Google App Password (16 ký tự)
+                  </strong>
+                  <a
+                    className="button secondary small"
+                    href="https://myaccount.google.com/apppasswords"
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    Mở trang lấy App Password <ExternalLink size={13} />
+                  </a>
+                </div>
+                <ol className="smtp-guide-steps">
+                  <li>
+                    Bật <strong>Xác minh 2 bước (2-Step Verification)</strong>{" "}
+                    tại{" "}
+                    <a
+                      href="https://myaccount.google.com/security"
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Bảo mật Google <ExternalLink size={11} />
+                    </a>
+                    .
+                  </li>
+                  <li>
+                    Bấm nút <strong>Mở trang lấy App Password</strong> phía
+                    trên, nhập tên ứng dụng là <code>ScoreHub</code> rồi bấm{" "}
+                    <strong>Tạo (Create)</strong>.
+                  </li>
+                  <li>
+                    Sao chép <strong>mã 16 ký tự</strong> (dạng{" "}
+                    <code>xxxx xxxx xxxx xxxx</code>) và dán vào ô bên dưới —
+                    không dùng mật khẩu đăng nhập Gmail thông thường.
+                  </li>
+                </ol>
+              </div>
+
+              <label>
+                Email Gmail gửi đi
+                <input
+                  type="email"
+                  autoComplete="email"
+                  placeholder="giaovien@gmail.com"
+                  value={smtpEmail}
+                  onChange={(e) => setSmtpEmail(e.target.value)}
+                />
+                <small>
+                  Hệ thống gửi qua máy chủ <code>smtp.gmail.com</code> (SSL cổng
+                  465).
+                </small>
+              </label>
+
+              <label>
+                Google App Password (16 ký tự)
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={
+                    user.hasSmtpConfig
+                      ? "Đã lưu App Password · nhập mã mới để thay thế"
+                      : "xxxx xxxx xxxx xxxx"
+                  }
+                  value={smtpAppPassword}
+                  onChange={(e) => setSmtpAppPassword(e.target.value)}
+                />
+                <small>
+                  Mật khẩu ứng dụng được mã hóa AES-256-GCM phía máy chủ và
+                  không bao giờ hiển thị lại sau khi lưu.
+                </small>
+              </label>
+
+              <label>
+                Tên người gửi hiển thị trong hộp thư
+                <input
+                  type="text"
+                  maxLength={120}
+                  placeholder={user.name || "Cô / Thầy · ScoreHub"}
+                  value={smtpSenderName}
+                  onChange={(e) => setSmtpSenderName(e.target.value)}
+                />
+              </label>
+
+              <div className="form-footer split">
+                <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                  <button
+                    type="button"
+                    className="button secondary"
+                    disabled={
+                      testSmtp.isPending ||
+                      (!user.hasSmtpConfig &&
+                        (!smtpEmail.trim() || !smtpAppPassword.trim()))
+                    }
+                    onClick={() => testSmtp.mutate()}
+                  >
+                    {testSmtp.isPending ? (
+                      <LoaderCircle className="spin" size={16} />
+                    ) : (
+                      <Send size={15} />
+                    )}
+                    Kiểm tra & gửi mail thử
+                  </button>
+                  {user.hasSmtpConfig && (
+                    <button
+                      type="button"
+                      className="text-button danger-text"
+                      disabled={save.isPending}
+                      onClick={() => {
+                        save.mutate(
+                          { clearSmtp: true },
+                          {
+                            onSuccess: () => {
+                              setSmtpEmail("");
+                              setSmtpAppPassword("");
+                              setSmtpSenderName(user.name || "");
+                            },
+                          },
+                        );
+                      }}
+                    >
+                      Xóa cấu hình SMTP
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="button primary"
+                  disabled={
+                    save.isPending ||
+                    !smtpEmail.trim() ||
+                    (!user.hasSmtpConfig && !smtpAppPassword.trim())
+                  }
+                  onClick={() => {
+                    const payload: Record<string, unknown> = {
+                      smtpEmail: smtpEmail.trim(),
+                      smtpSenderName: smtpSenderName.trim(),
+                    };
+                    if (smtpAppPassword.trim()) {
+                      payload.smtpAppPassword = smtpAppPassword.trim();
+                    }
+                    save.mutate(payload, {
+                      onSuccess: () => setSmtpAppPassword(""),
+                    });
+                  }}
+                >
+                  <Save size={16} />
+                  Lưu cấu hình SMTP
+                </button>
+              </div>
+            </section>
           )}
           {tab === "gemini" && (
             <section className="panel settings-panel">

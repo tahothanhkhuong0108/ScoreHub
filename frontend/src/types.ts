@@ -6,6 +6,32 @@ export type User = {
   email: string;
   threshold: number;
   hasGeminiKey: boolean;
+  smtpEmail?: string;
+  smtpSenderName?: string;
+  hasSmtpConfig?: boolean;
+};
+
+export type EmailLogEntry = {
+  id: string;
+  classId: string;
+  studentId: string;
+  columnKey: string;
+  columnLabel: string;
+  triggerScore: number | null;
+  toEmail: string;
+  subject: string;
+  status: "sent" | "failed";
+  errorMessage: string;
+  attemptCount: number;
+  attachExcel: boolean;
+  sentAt: string;
+};
+
+export type ClassEmailLogs = {
+  logs: EmailLogEntry[];
+  latestByStudent: Record<string, EmailLogEntry>;
+  latestByStudentColumn: Record<string, EmailLogEntry>;
+  attemptsByStudent: Record<string, number>;
 };
 export type Column = { key: string; label: string; sourceColumn?: number };
 export type DraftSheet = {

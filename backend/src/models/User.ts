@@ -11,6 +11,9 @@ export interface UserDoc {
   passwordHash: string;
   threshold: number;
   geminiKey: string | null;
+  smtpEmail?: string | null;
+  smtpAppPassword?: string | null;
+  smtpSenderName?: string | null;
   disabled?: boolean;
   role: UserRole;
   /** Shared data owner key: admin and teachers point to the same workspace. */
@@ -27,6 +30,9 @@ const UserSchema = new Schema<RawDoc<UserDoc>>(
     passwordHash: { type: String, required: true },
     threshold: { type: Number, default: 0.9 },
     geminiKey: { type: String, default: null },
+    smtpEmail: { type: String, default: null, trim: true },
+    smtpAppPassword: { type: String, default: null },
+    smtpSenderName: { type: String, default: null, trim: true },
     disabled: { type: Boolean, default: false },
     role: { type: String, default: "user" },
     workspaceId: { type: String, default: null },

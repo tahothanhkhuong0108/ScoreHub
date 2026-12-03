@@ -26,3 +26,8 @@ export { ImportBatchModel, type ImportBatchDoc } from "./ImportBatch";
 export { JobModel, type JobDoc } from "./Job";
 export { ActivityModel, type ActivityDoc } from "./Activity";
 export { OcrReportRunModel, type OcrReportRunDoc } from "./OcrReportRun";
+export {
+  EmailLogModel,
+  type EmailLogDoc,
+  type EmailLogStatus,
+} from "./EmailLog";

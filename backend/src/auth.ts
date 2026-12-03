@@ -48,6 +48,9 @@ export const publicUser = (user: UserDoc) => ({
   role: user.role ?? "user",
   threshold: user.threshold,
   hasGeminiKey: Boolean(user.geminiKey),
+  smtpEmail: user.smtpEmail || "",
+  smtpSenderName: user.smtpSenderName || "",
+  hasSmtpConfig: Boolean(user.smtpEmail && user.smtpAppPassword),
 });
 
 export async function createSession(userId: string, res: Response) {
@@ -98,8 +101,17 @@ export async function authenticate(
     req.user = user;
     req.ownerKey = ownerKeyOf(user);
     if (req.ownerKey !== user.id) {
-      const owner = await UserModel.findById(req.ownerKey).select("threshold").lean();
-      if (owner) user.threshold = owner.threshold;
+      const owner = await UserModel.findById(req.ownerKey)
+        .select("threshold smtpEmail smtpAppPassword smtpSenderName")
+        .lean();
+      if (owner) {
+        user.threshold = owner.threshold;
+        if (!user.smtpEmail && !user.smtpAppPassword && owner.smtpEmail && owner.smtpAppPassword) {
+          user.smtpEmail = owner.smtpEmail;
+          user.smtpAppPassword = owner.smtpAppPassword;
+          user.smtpSenderName = owner.smtpSenderName;
+        }
+      }
     }
     next();
   } catch (error) {

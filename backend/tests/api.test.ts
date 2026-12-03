@@ -757,3 +757,120 @@ test("photo jobs create one roster, fill blank cells once and compare without ov
     }
   } finally {module.worker.request=original;}
 });
+
+test("Google SMTP settings, per-student Excel report, low-score email send and resend", async () => {
+  const sentMails: any[] = [];
+  module.setSmtpTransporterFactory(() => ({
+    verify: async () => true,
+    sendMail: async (msg: any) => {
+      sentMails.push(msg);
+      return { messageId: `mock-${sentMails.length}` };
+    },
+    close: () => {},
+  }));
+  try {
+    // 1. Save SMTP credentials and ensure App Password is never leaked
+    const saved = await request("/settings", {
+      smtpEmail: "teacher.test@gmail.com",
+      smtpAppPassword: "abcd efgh ijkl mnop",
+      smtpSenderName: "Cô Phương",
+    }, cookieA, "PATCH");
+    assert.equal(saved.response.status, 200, JSON.stringify(saved.data));
+    assert.equal(saved.data.hasSmtpConfig, true);
+    assert.equal(saved.data.smtpEmail, "teacher.test@gmail.com");
+    assert.equal("smtpAppPassword" in saved.data, false);
+
+    // 2. Test SMTP connection endpoint
+    const smtpTest = await request("/settings/smtp-test", {}, cookieA, "POST");
+    assert.equal(smtpTest.response.status, 200, JSON.stringify(smtpTest.data));
+    assert.equal(smtpTest.data.ok, true);
+    assert.equal(sentMails.length, 1);
+
+    // 3. Create a class with < 5 score students and contact email
+    const created = await request("/classes", {
+      name: "Lớp 6/5 Email Test",
+      subject: "Toán",
+      columns: [
+        { key: "gk", label: "ĐĐGgk" },
+        { key: "ck", label: "ĐĐGck" },
+      ],
+    });
+    assert.equal(created.response.status, 201, JSON.stringify(created.data));
+    const clsId = created.data.id;
+    const s1Created = (
+      await request(`/classes/${clsId}/students`, {
+        externalId: "HS9001",
+        name: "Trần Minh Khoa",
+        homeroom: "6/5",
+      })
+    ).data;
+    const s2Created = (
+      await request(`/classes/${clsId}/students`, {
+        externalId: "HS9002",
+        name: "Lê Bảo Ngọc",
+        homeroom: "6/5",
+      })
+    ).data;
+    await request(
+      `/classes/${clsId}/students/${s1Created.id}/contact`,
+      { email: "khoa.parent@gmail.com", phone: "0905111222" },
+      cookieA,
+      "PATCH",
+    );
+    const cls = (await request(`/classes/${clsId}`)).data;
+    const s1 = cls.students.find((s: any) => s.externalId === "HS9001");
+    const s2 = cls.students.find((s: any) => s.externalId === "HS9002");
+    await request(
+      `/classes/${clsId}/cells/${s1.cells[0].id}`,
+      { value: "3.5" },
+      cookieA,
+      "PATCH",
+    );
+    await request(
+      `/classes/${clsId}/cells/${s2.cells[0].id}`,
+      { value: "4.0" },
+      cookieA,
+      "PATCH",
+    );
+
+    // 4. Download individual student Excel report
+    const xlsxRes = await fetch(`${base}/api/classes/${clsId}/students/${s1.id}/report.xlsx`, {
+      headers: { cookie: cookieA },
+    });
+    assert.equal(xlsxRes.status, 200);
+    const xlsxBytes = Buffer.from(await xlsxRes.arrayBuffer());
+    assert.equal(xlsxBytes.subarray(0, 2).toString(), "PK");
+
+    // 5. Send low-score emails (1 with email, 1 missing email)
+    const send1 = await request(`/classes/${clsId}/send-low-score-emails`, {
+      studentIds: [s1.id, s2.id],
+      columnKey: "gk",
+      attachExcel: true,
+    });
+    assert.equal(send1.response.status, 200, JSON.stringify(send1.data));
+    assert.equal(send1.data.sentCount, 1);
+    assert.equal(send1.data.skippedCount, 1);
+    assert.equal(sentMails.length, 2);
+    assert.equal(sentMails[1].to, "khoa.parent@gmail.com");
+    assert.equal(sentMails[1].attachments.length, 1);
+    assert.match(sentMails[1].attachments[0].filename, /Bang_diem_HS9001/);
+
+    // 6. Resend to the same student -> attemptCount increments to 2
+    const send2 = await request(`/classes/${clsId}/send-low-score-emails`, {
+      studentIds: [s1.id],
+      columnKey: "gk",
+      attachExcel: true,
+    });
+    assert.equal(send2.response.status, 200);
+    assert.equal(send2.data.sentCount, 1);
+    assert.equal(send2.data.results[0].attemptCount, 2);
+
+    // 7. Verify email logs endpoint
+    const logs = await request(`/classes/${clsId}/email-logs`);
+    assert.equal(logs.response.status, 200);
+    assert.equal(logs.data.attemptsByStudent[s1.id], 2);
+    assert.equal(logs.data.latestByStudent[s1.id].status, "sent");
+  } finally {
+    module.setSmtpTransporterFactory(null);
+  }
+});

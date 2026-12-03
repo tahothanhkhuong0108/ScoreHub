@@ -4,6 +4,7 @@ import {
   AssetModel,
   ClassModel,
   ClassVersionModel,
+  EmailLogModel,
   ImportBatchModel,
   JobModel,
   ObservationModel,
@@ -49,6 +50,7 @@ export async function connectDb() {
       JobModel,
       ActivityModel,
       OcrReportRunModel,
+      EmailLogModel,
     ].map((m) => m.init()),
   );
 }
@@ -76,4 +78,5 @@ export const db = {
   Job: JobModel,
   Activity: ActivityModel,
   OcrReportRun: OcrReportRunModel,
+  EmailLog: EmailLogModel,
 };

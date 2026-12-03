@@ -1,9 +1,24 @@
 import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Mail, Pencil, Phone, Plus, Search } from "lucide-react";
+import {
+  CheckCircle2,
+  Mail,
+  Pencil,
+  Phone,
+  Plus,
+  RotateCcw,
+  Search,
+  Send,
+} from "lucide-react";
 import { api, patch } from "./api";
 import { ErrorBox, Spinner } from "./ui";
-import type { ClassDetail, ClassSummary, Student } from "./types";
+import { EmailAlertModal, type LowScoreItem } from "./EmailAlertModal";
+import type {
+  ClassDetail,
+  ClassEmailLogs,
+  ClassSummary,
+  Student,
+} from "./types";
 import "./grade-analysis.css";
 
 const bands = [
@@ -110,12 +125,19 @@ function ClassChart({ id }: { id: string }) {
     refetchInterval: 5000,
     queryFn: () => api<ClassDetail>(`/classes/${id}`),
   });
+  const emailLogsQuery = useQuery({
+    queryKey: ["class-email-logs", id],
+    queryFn: () => api<ClassEmailLogs>(`/classes/${id}/email-logs`),
+  });
   const [band, setBand] = useState(1);
   const [index, setIndex] = useState(-1);
   const [search, setSearch] = useState("");
   const [editing, edit] = useState("");
   const [error, fail] = useState("");
   const [saving, save] = useState(false);
+  const [emailModal, setEmailModal] = useState<{
+    selectedIds?: string[];
+  } | null>(null);
 
   if (query.isPending) return <Spinner />;
   if (query.error)
@@ -207,6 +229,14 @@ function ClassChart({ id }: { id: string }) {
   }
 
   const activeBand = bands[band];
+  const isRedBand = band === 0;
+  const redItems: LowScoreItem[] = isRedBand
+    ? group.map(({ student, score }) => {
+        const { email, phone } = contacts(student);
+        return { student, score, email, phone };
+      })
+    : [];
+  const redWithEmailCount = redItems.filter((i) => i.email).length;
 
   return (
     <div className="analysis-columns">
@@ -455,6 +485,21 @@ function ClassChart({ id }: { id: string }) {
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
+          {isRedBand && group.length > 0 && (
+            <div className="roster-red-alert-bar">
+              <div className="roster-red-alert-info">
+                <strong>{redWithEmailCount}/{group.length}</strong> HS có email
+              </div>
+              <button
+                type="button"
+                className="roster-email-send-all"
+                onClick={() => setEmailModal({})}
+              >
+                <Send size={12} />
+                Gửi email (&lt; 5đ)
+              </button>
+            </div>
+          )}
         </div>
         <div className="grade-roster-list">
           {!rows.length && (
@@ -466,6 +511,8 @@ function ClassChart({ id }: { id: string }) {
           )}
           {rows.map(({ student: s, score }) => {
             const { email, phone } = contacts(s);
+            const mailLog = emailLogsQuery.data?.latestByStudent?.[s.id];
+            const mailAttempts = emailLogsQuery.data?.attemptsByStudent?.[s.id] ?? 0;
             return (
               <article key={s.id} className="roster-card">
                 <div className="roster-card-top">
@@ -498,6 +545,29 @@ function ClassChart({ id }: { id: string }) {
                         <Phone size={12} /> {phone}
                       </a>
                     )}
+                  </div>
+                )}
+                {isRedBand && mailLog && (
+                  <div>
+                    <span
+                      className={`roster-mail-status ${mailLog.status}`}
+                      title={mailLog.errorMessage || undefined}
+                    >
+                      {mailLog.status === "sent" ? (
+                        <>
+                          <CheckCircle2 size={11} />
+                          Đã gửi{mailAttempts > 1 ? ` (lần ${mailAttempts})` : ""} ·{" "}
+                          {new Date(mailLog.sentAt).toLocaleString("vi-VN", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                            day: "2-digit",
+                            month: "2-digit",
+                          })}
+                        </>
+                      ) : (
+                        <>Gửi lỗi · có thể gửi lại</>
+                      )}
+                    </span>
                   </div>
                 )}
                 {editing === s.id ? (
@@ -543,30 +613,62 @@ function ClassChart({ id }: { id: string }) {
                     </div>
                   </form>
                 ) : (
-                  <button
-                    type="button"
-                    className="roster-edit-trigger"
-                    onClick={() => {
-                      edit(s.id);
-                      fail("");
-                    }}
-                  >
-                    {email || phone ? (
-                      <>
-                        <Pencil size={11} /> Sửa liên hệ
-                      </>
-                    ) : (
-                      <>
-                        <Plus size={12} /> Thêm liên hệ
-                      </>
+                  <div className="roster-card-actions-row">
+                    <button
+                      type="button"
+                      className="roster-edit-trigger"
+                      onClick={() => {
+                        edit(s.id);
+                        fail("");
+                      }}
+                    >
+                      {email || phone ? (
+                        <>
+                          <Pencil size={11} /> Sửa liên hệ
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={12} /> Thêm liên hệ
+                        </>
+                      )}
+                    </button>
+                    {isRedBand && email && (
+                      <button
+                        type="button"
+                        className={`roster-mail-btn ${mailLog?.status === "sent" ? "resend" : ""}`}
+                        onClick={() => setEmailModal({ selectedIds: [s.id] })}
+                      >
+                        {mailLog?.status === "sent" || mailLog?.status === "failed" ? (
+                          <>
+                            <RotateCcw size={11} /> Gửi lại
+                          </>
+                        ) : (
+                          <>
+                            <Send size={11} /> Gửi email
+                          </>
+                        )}
+                      </button>
                     )}
-                  </button>
+                  </div>
                 )}
               </article>
             );
           })}
         </div>
       </aside>
+      {emailModal && isRedBand && (
+        <EmailAlertModal
+          cls={query.data}
+          column={activeCol}
+          items={redItems}
+          initialSelectedIds={emailModal.selectedIds}
+          emailLogs={emailLogsQuery.data}
+          onClose={() => setEmailModal(null)}
+          onRefreshContacts={async () => {
+            await query.refetch();
+          }}
+        />
+      )}
     </div>
   );
 }
