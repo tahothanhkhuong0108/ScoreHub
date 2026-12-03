@@ -194,13 +194,14 @@
 }
 
 /* Email Alert Modal */
-.email-alert-backdrop {
+.modal-backdrop.email-alert-backdrop {
   z-index: 1000;
   padding: 18px;
 }
 
-.email-alert-modal {
-  width: min(1080px, 100%);
+.modal-backdrop.email-alert-backdrop .modal.email-alert-modal {
+  width: min(1080px, calc(100vw - 36px));
+  max-width: 100%;
   max-height: min(88vh, 840px);
   display: flex;
   flex-direction: column;
@@ -432,19 +433,24 @@
   gap: 8px;
 }
 
-.email-check-wrap {
+label.email-check-wrap {
   display: inline-flex;
+  flex-direction: row;
   align-items: center;
   gap: 8px;
   min-width: 0;
+  margin: 0;
   cursor: pointer;
 }
 
-.email-check-wrap input {
-  width: 15px;
-  height: 15px;
+label.email-check-wrap input[type="checkbox"] {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
   accent-color: #087b63;
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 
 .email-recipient-name {
@@ -567,9 +573,11 @@
 .email-preview-pane {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  padding: 14px 20px;
+  padding: 16px 22px;
   gap: 12px;
+  overflow-x: hidden;
   overflow-y: auto;
   background: #ffffff;
 }
@@ -588,6 +596,7 @@
   border-radius: 8px;
   background: #f1f5f3;
   border: 1px solid #e2e8e5;
+  flex-shrink: 0;
 }
 
 .email-mode-switch button {
@@ -601,6 +610,7 @@
   font-size: 12.5px;
   font-weight: 600;
   color: #4b5563;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -695,6 +705,7 @@
 
 .email-meta-bar strong {
   color: #111827;
+  overflow-wrap: anywhere;
 }
 
 .email-card-mockup {
@@ -892,18 +903,24 @@
   border: 1px solid #bfe6d9;
 }
 
-.email-excel-toggle {
+label.email-excel-toggle {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 10px;
+  margin: 0;
   cursor: pointer;
   min-width: 0;
 }
 
-.email-excel-toggle input {
+label.email-excel-toggle input[type="checkbox"] {
   width: 16px;
+  min-width: 16px;
   height: 16px;
+  padding: 0;
+  margin: 0;
   accent-color: #087b63;
+  flex: 0 0 auto;
 }
 
 .email-excel-icon {
@@ -959,12 +976,13 @@
   gap: 10px;
 }
 
-.email-send-btn {
+.button.primary.email-send-btn {
   background: #dc4059;
   border-color: #dc4059;
+  color: #ffffff;
 }
 
-.email-send-btn:hover:not(:disabled) {
+.button.primary.email-send-btn:hover:not(:disabled) {
   background: #be123c;
   border-color: #be123c;
 }

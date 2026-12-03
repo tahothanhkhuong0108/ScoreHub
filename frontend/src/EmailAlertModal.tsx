@@ -307,7 +307,7 @@ export function EmailAlertModal({
       }}
     >
       <div
-        className="modal email-alert-modal"
+        className="modal modal-wide email-alert-modal"
         role="dialog"
         aria-modal="true"
         aria-labelledby="email-modal-title"
