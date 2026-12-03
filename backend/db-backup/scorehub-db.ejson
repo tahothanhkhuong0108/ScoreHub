@@ -10395,9 +10395,9 @@
         "disabled": false,
         "role": "teacher",
         "workspaceId": "c6f881df-a736-40fb-a71d-fd16ac51a7fa",
-        "smtpAppPassword": "ZGk9nXyoI9pTdX3L.x1hf9g+5xJ6EFAZdhGrpdg==.EEV5d47ABLGLytLTme4stg==",
-        "smtpEmail": "tahothanhkhuong0108@gmail.com",
-        "smtpSenderName": "Thanh Khương"
+        "smtpAppPassword": null,
+        "smtpEmail": null,
+        "smtpSenderName": null
       },
       {
         "_id": "97cb3819-9847-44da-93e8-d2c91c51554a",
@@ -10412,7 +10412,10 @@
         "passwordHash": "e524470ea8b082f6739bc1b0effb204b:3c4430cc4e288c254b0a66c377c15a7510ff84fe44726558715704462a305227ea22d449717020f857f11d0d96e9dbb9245978fde205af43f7c4a2927c0befa8",
         "role": "admin",
         "threshold": 0.9,
-        "workspaceId": "c6f881df-a736-40fb-a71d-fd16ac51a7fa"
+        "workspaceId": "c6f881df-a736-40fb-a71d-fd16ac51a7fa",
+        "smtpEmail": null,
+        "smtpAppPassword": null,
+        "smtpSenderName": null
       }
     ],
     "ocr_report_runs": [],

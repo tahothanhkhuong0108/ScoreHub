@@ -39,7 +39,17 @@ async function main() {
   let totalDocs = 0;
   for (const info of colInfos) {
     if (info.type === "view" || SKIP_COLLECTIONS.has(info.name)) continue;
-    const docs = await db.collection(info.name).find({}).toArray();
+    let docs = await db.collection(info.name).find({}).toArray();
+    if (info.name === "users") {
+      // Never export personal SMTP credentials or private API keys into git backups
+      docs = docs.map((u) => ({
+        ...u,
+        smtpEmail: null,
+        smtpAppPassword: null,
+        smtpSenderName: null,
+        geminiKey: null,
+      }));
+    }
     dump.collections[info.name] = docs;
     totalDocs += docs.length;
     console.log(`  - ${info.name}: ${docs.length} documents`);

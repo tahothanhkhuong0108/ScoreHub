@@ -83,14 +83,15 @@ npm run db:restore
 npm run db:reset-official
 ```
 
-> **Lưu ý khi dùng `npm run db:reset-official` trên máy khác:**
-> 1. Lệnh này **giữ nguyên toàn bộ tài khoản (`users`) và cấu hình SMTP/mật khẩu** (nếu máy mới chưa có tài khoản nào, hãy chạy `npm run db:restore` trước 1 lần để có sẵn 2 tài khoản `admin` & `lephuong2026`, rồi mới chạy `npm run db:reset-official`).
-> 2. Tự động xóa toàn bộ lớp/điểm/ảnh cũ, drop collection thừa `class_versions`, dọn sạch `backend/storage/{uploads,derived}`, làm mới `backend/data/Mẫu import web/` và nạp sạch 3 lớp chính thức trống điểm.
-> 3. Nếu muốn chỉ định tài khoản nhận lớp khác mặc định (`lephuong2026`):
+> **Lưu ý khi dùng `npm run db:reset-official` & `npm run db:export` trên máy khác:**
+> 1. `db:reset-official` **giữ nguyên toàn bộ tài khoản (`users`) và cấu hình SMTP/mật khẩu** trên máy hiện tại (nếu máy mới chưa có tài khoản nào, hãy chạy `npm run db:restore` trước 1 lần để có sẵn 2 tài khoản `admin` & `lephuong2026`, rồi mới chạy `npm run db:reset-official`).
+> 2. **Bảo mật SMTP:** Lệnh `npm run db:export` tự động **xóa sạch `smtpEmail`, `smtpAppPassword`, `smtpSenderName`, `geminiKey`** trước khi ghi vào `backend/db-backup/scorehub-db.ejson` để không bao giờ đẩy thông tin email cá nhân lên GitHub. Khi sang máy mới, bạn chỉ cần vào **Cài đặt → Email & Google SMTP** trên web để nhập lại Gmail & App Password của bạn.
+> 3. `db:reset-official` tự động xóa toàn bộ lớp/điểm/ảnh cũ, drop collection thừa `class_versions`, dọn sạch `backend/storage/{uploads,derived}`, làm mới `backend/data/Mẫu import web/` và nạp sạch 3 lớp chính thức trống điểm.
+> 4. Nếu muốn chỉ định tài khoản nhận lớp khác mặc định (`lephuong2026`):
 >    ```powershell
 >    npm run db:reset-official -- --username ten_tai_khoan
 >    ```
-> 4. Sau khi reset xong, nếu muốn đóng gói lại bản sao lưu mới vào `backend/db-backup/` để chuyển sang máy tiếp theo, chạy:
+> 5. Sau khi reset xong, nếu muốn đóng gói lại bản sao lưu sạch (đã lọc bỏ SMTP) vào `backend/db-backup/` để chuyển sang máy tiếp theo, chạy:
 >    ```powershell
 >    npm run db:export
 >    ```
@@ -102,15 +103,20 @@ npm run db:reset-official
 
 ### 3.3. Tầng 2 AI Thị giác Local — Ollama + `qwen2.5vl:3b` (100% miễn phí, tùy chọn)
 
-ScoreHub hỗ trợ tự động kết hợp **Ollama + `qwen2.5vl:3b`** (chạy offline trên máy, không cần API key) để kiểm tra lại toàn bộ các ô điểm viết tay chưa chắc chắn từ Tầng 1 (`PP-OCRv6`), kèm cập nhật `%` tiến trình trực tiếp trên giao diện. Nếu máy chưa bật Ollama, hệ thống tự động chạy bằng Tầng 1 bình thường.
+ScoreHub hỗ trợ tự động kết hợp **Ollama + `qwen2.5vl:3b`** (chạy offline trên máy, không cần API key) để kiểm tra lại các ô điểm viết tay chưa chắc chắn từ Tầng 1 (`PP-OCRv6`), kèm cập nhật `%` tiến trình trực tiếp trên giao diện. Khi chạy `npm start` trong `backend`, hệ thống sẽ **tự động kiểm tra MongoDB và tự động bật Ollama** (nếu đã cài); nếu máy chưa cài Ollama, hệ thống tự động chạy bằng Tầng 1 bình thường.
 
 ```powershell
-# 1. Đặt thư mục lưu model sang ổ D (tránh đầy ổ C)
+# 1. Cài Ollama cho Windows (tải tại https://ollama.com/download/windows)
+#    (Nếu muốn tiết kiệm ổ C, chuyển thư mục app sang D:\Ollama\app và đặt thư mục model sang ổ D:)
 [Environment]::SetEnvironmentVariable("OLLAMA_MODELS", "D:\Ollama\models", "User")
 
-# 2. Chạy Ollama server và tải model thị giác Qwen2.5-VL-3B (~3.2 GB)
+# 2. Tải model thị giác Qwen2.5-VL-3B (~3.2 GB) 1 lần duy nhất
 ollama serve
 ollama pull qwen2.5vl:3b
+
+# 3. Từ lần sau chỉ cần mở MongoDB (nếu chưa chạy: net start MongoDB bằng Admin) rồi chạy:
+cd backend
+npm start
 ```
 
 *(Tùy chỉnh qua biến môi trường trong `backend/.env` nếu cần: `OLLAMA_URL=http://127.0.0.1:11434`, `OLLAMA_VISION_MODEL=qwen2.5vl:3b`, hoặc `DISABLE_OLLAMA_VISION=1` để tắt tạm thời.)*
