@@ -82,16 +82,16 @@ def column_role(label):
         return "homeroom"
     if key in ("soto", "sotogiay"):
         return "sheetCount"
-    if key in ("ghichu", "nhanxet"):
+    if key in ("ghichu", "nhanxet") or key.startswith("nhanxet"):
         return "note"
     for role, pattern in ROLE_PATTERNS:
         match = pattern.fullmatch(key)
         if match:
             return role + (match[1] if match.lastindex else "")
-    # Forgiving OCR-glitch matches for small or tilted printed table headers (handles dropped Vietnamese 'ọ' -> 'hc')
-    if re.fullmatch(r"m[a4]h[o0]?[ce]s[i1l]n[h]?|m[a4]s[o0]h[o0]?[ce]s[i1l]nh?", key):
+    # Forgiving OCR-glitch matches for small or tilted printed table headers (handles dropped Vietnamese 'ọ' -> 'hc'/'hgc')
+    if re.fullmatch(r"m[a4]h[o0g]?[ce]s[i1l]n[h]?|m[a4]s[o0]h[o0g]?[ce]s[i1l]nh?", key):
         return "studentId"
-    if re.fullmatch(r"h[o0]v[a4]t[e3]n(?:h[o0]?[ce]s[i1l]n[h]?|s[i1l]nhv[i1l][e3]n)?", key):
+    if re.fullmatch(r"h[o0]v[a4]t[e3]n(?:h[o0g]?[ce]s[i1l]n[h]?|s[i1l]nhv[i1l][e3]n)?", key):
         return "studentName"
     if re.fullmatch(r"ng[a4]ys[i1l]nh?", key):
         return "birthDate"

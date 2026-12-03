@@ -75,10 +75,10 @@ def _is_footer_text(text):
 
 def _is_student_id_text(text):
     cleaned = re.sub(r"\s+", "", str(text))
-    if DATE_RE.search(cleaned) or "/" in cleaned:
+    if DATE_RE.search(cleaned) or "/" in cleaned or "," in cleaned or "." in cleaned:
         return False
     digits = sum(c.isdigit() for c in cleaned)
-    return digits >= 6 and digits >= len(cleaned) * 0.7
+    return digits >= 6 and digits >= len(cleaned) * 0.78
 
 
 def _is_date_text(text):
@@ -458,9 +458,12 @@ def _complete_missing_headers(headers, boxes, slope, intercept):
     # -1. Recover missing studentId or birthDate directly from crisp data columns (e.g. blurred header text)
     hdr_h_med = float(np.median([c["h"] for c in headers])) if headers else 24.0
     if "studentId" not in roles:
+        name_x = next((c["cx"] for c in headers if c["role"] == "studentName"), float("inf"))
         id_cands = [
             b for b in boxes
-            if _is_student_id_text(b["text"]) and (b["cy"] - (slope * b["cx"] + intercept)) > hdr_h_med * 0.5
+            if _is_student_id_text(b["text"])
+            and (b["cy"] - (slope * b["cx"] + intercept)) > hdr_h_med * 0.5
+            and b["cx"] < name_x
         ]
         if len(id_cands) >= 3:
             id_cands.sort(key=lambda b: b["cy"])
@@ -595,11 +598,20 @@ def _complete_missing_headers(headers, boxes, slope, intercept):
                 roles = [c["role"] for c in headers]
         if "score:endterm" in roles and "score:average" not in roles:
             idx_ck = roles.index("score:endterm")
-            ck_c = headers[idx_ck]
-            avg_x = ck_c["cx"] + (ck_c["cx"] - gk_c["cx"])
-            if any(abs(b["cx"] - avg_x) < unit * 1.1 and abs(b["cy"] - (slope * b["cx"] + intercept)) < 95 for b in boxes):
-                headers.insert(idx_ck + 1, _make_hdr("score:average", "ĐTB mhk", avg_x, gw, ck_c["h"]))
-                roles = [c["role"] for c in headers]
+            # Never invent ĐTB mhk if a note/Nhận xét column already follows ĐĐGck!
+            has_note_after = idx_ck + 1 < len(roles) and roles[idx_ck + 1] == "note"
+            if not has_note_after:
+                ck_c = headers[idx_ck]
+                avg_x = ck_c["cx"] + (ck_c["cx"] - gk_c["cx"])
+                # Require an actual ĐTB/TB header token near avg_x (not just "HỌC KỲ I" above "Nhận xét"!)
+                if any(
+                    abs(b["cx"] - avg_x) < unit * 0.9
+                    and abs(b["cy"] - (slope * b["cx"] + intercept)) < 85
+                    and re.search(r"(?:dtb|tb|trungbinh|mhk)", _fold_key(b["text"]))
+                    for b in boxes
+                ):
+                    headers.insert(idx_ck + 1, _make_hdr("score:average", "ĐTB mhk", avg_x, gw, ck_c["h"]))
+                    roles = [c["role"] for c in headers]
 
     # 2. Recover missing STT when a clean column of small sequential integers sits left of studentId or studentName
     if "ordinal" not in roles and roles and roles[0] in ("studentId", "studentName"):
@@ -820,9 +832,14 @@ def _cell_has_ink(crop, min_pixels=18, is_score=False):
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
     bg = float(np.percentile(gray, 82))
     level = min(176.0, max(75.0, bg - 30.0))
-    b_ch, _, r_ch = cv2.split(crop)
+    b_ch, g_ch, r_ch = cv2.split(crop)
     blue_ink = (b_ch.astype("int16") - r_ch.astype("int16") > 14) & (gray < min(225.0, bg - 14.0))
-    mask = ((gray < level) | blue_ink).astype("uint8")
+    red_ink = (
+        (r_ch.astype("int16") - b_ch.astype("int16") > 16)
+        & (r_ch.astype("int16") - g_ch.astype("int16") > 10)
+        & (gray < min(230.0, bg - 10.0))
+    )
+    mask = ((gray < level) | blue_ink | red_ink).astype("uint8")
     _, _, stats, _ = cv2.connectedComponentsWithStats(mask)
     ink_total = 0
     max_comp_h = 0
@@ -1159,6 +1176,75 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
     else:
         edges[-1] = min(float(out_w - 1), col_bounds[-1][1] + 10.0)
 
+    # Snap column edges (especially around ĐĐGtx, ĐĐGgk, ĐĐGck) to actual vertical table gridlines on flat_img!
+    # This fixes cases where studentName text is much narrower than its printed column box (preventing ĐĐGtx 1..4 shift).
+    y_grid_top = max(0, int(round(v_header_bot + 4)))
+    y_grid_bot = min(out_h, int(round(footer_v_cut if footer_v_cut is not None else out_h - 4)))
+    full_v_proj = None
+    full_grid_h = max(1, y_grid_bot - y_grid_top)
+    if full_grid_h >= 60 and out_w >= 200:
+        band_full = cv2.cvtColor(flat_img[y_grid_top:y_grid_bot, :], cv2.COLOR_BGR2GRAY)
+        v_mask_full = cv2.adaptiveThreshold(
+            band_full, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 3,
+        )
+        v_kern_full = max(24, min(110, full_grid_h // 5))
+        v_lines_full = cv2.morphologyEx(
+            v_mask_full, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_kern_full)),
+        )
+        full_v_proj = np.count_nonzero(v_lines_full, axis=0)
+
+    def _snap_v_line(x_lo, x_hi, min_frac=0.28, prefer="strongest"):
+        if full_v_proj is None:
+            return None
+        lo = max(0, int(round(x_lo)))
+        hi = min(len(full_v_proj), int(round(x_hi)) + 1)
+        if hi <= lo + 2:
+            return None
+        seg = full_v_proj[lo:hi]
+        thresh = full_grid_h * min_frac
+        if seg.max() < thresh:
+            return None
+        if prefer == "rightmost":
+            idxs = np.flatnonzero(seg >= max(thresh, seg.max() * 0.65))
+            return float(lo + int(idxs[-1])) if len(idxs) else None
+        if prefer == "leftmost":
+            idxs = np.flatnonzero(seg >= max(thresh, seg.max() * 0.65))
+            return float(lo + int(idxs[0])) if len(idxs) else None
+        return float(lo + int(np.argmax(seg)))
+
+    # Snap outer borders of score columns (ĐĐGtx left/right, ĐĐGgk right, ĐĐGck right) to exact vertical gridlines
+    if full_v_proj is not None:
+        for i in range(n_cols - 1):
+            r_l = rect_headers[i]["role"]
+            r_r = rect_headers[i + 1]["role"]
+            if r_l == "studentName" and r_r == "score:regular:1":
+                # Search from end of name text toward ĐĐGtx center for the real vertical divider!
+                snapped = _snap_v_line(
+                    max(edges[i] + 40.0, col_bounds[i][1] - 10.0),
+                    min(u_centers[i + 1] - 20.0, edges[i + 1] + (u_centers[i + 1] - edges[i + 1]) * 0.65),
+                    min_frac=0.32,
+                    prefer="leftmost",
+                )
+                if snapped is not None and snapped > edges[i] + 40.0:
+                    edges[i + 1] = snapped
+            elif r_r in ("score:midterm", "score:endterm", "score:average", "note") or r_l.startswith("score:"):
+                tol = max(14.0, min(42.0, (edges[i + 2] - edges[i]) * 0.14 if i + 2 <= n_cols else 30.0))
+                snapped = _snap_v_line(edges[i + 1] - tol, edges[i + 1] + tol, min_frac=0.28, prefer="strongest")
+                if snapped is not None and snapped > edges[i] + 14.0:
+                    edges[i + 1] = snapped
+        # Also snap the RIGHT outer edge of the last column if it is a narrow score column (e.g. ĐĐGck before Nhận xét!)
+        if n_cols >= 2 and rect_headers[-1]["role"] in ("score:endterm", "score:midterm", "score:average"):
+            prev_w = edges[-2] - edges[-3] if n_cols >= 3 else (edges[-1] - edges[-2])
+            est_right = edges[-2] + max(45.0, min(140.0, prev_w))
+            snapped_last = _snap_v_line(
+                max(edges[-2] + 28.0, est_right - 36.0),
+                min(float(out_w - 1), est_right + 36.0),
+                min_frac=0.28,
+                prefer="strongest",
+            )
+            if snapped_last is not None:
+                edges[-1] = snapped_last
+
     # Expand a single wide merged "ĐĐGtx" column (4 faint sub-columns in Vietnamese THCS/THPT gradebooks)
     # into 4 individual score columns (ĐĐGtx 1..4) so each sub-column maps 1-to-1 with Excel!
     reg1_idx = next((i for i, c in enumerate(rect_headers) if c["role"] == "score:regular:1"), -1)
@@ -1173,32 +1259,14 @@ def scan_report_by_text(payload, *, detect_text, recognize, grade, column_role):
         ]
         ref_narrow = float(np.median(narrow_widths)) if narrow_widths else (out_w * 0.065)
         if tx_w >= max(out_w * 0.14, ref_narrow * 2.1):
-            # Try snapping 3 interior vertical gridlines inside the ĐĐGtx band on flat_img
-            y_top_scan = max(0, int(round(v_header_bot + 4)))
-            y_bot_scan = min(out_h, int(round(footer_v_cut if footer_v_cut is not None else out_h - 4)))
-            x_l_int = max(0, int(round(tx_left)))
-            x_r_int = min(out_w, int(round(tx_right)))
             sub_splits = [tx_left + tx_w * frac for frac in (0.25, 0.50, 0.75)]
-            if y_bot_scan - y_top_scan >= 60 and x_r_int - x_l_int >= 80:
-                band = cv2.cvtColor(flat_img[y_top_scan:y_bot_scan, x_l_int:x_r_int], cv2.COLOR_BGR2GRAY)
-                v_mask = cv2.adaptiveThreshold(
-                    band, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, 25, 3,
-                )
-                v_kern = max(20, min(90, (y_bot_scan - y_top_scan) // 5))
-                v_lines = cv2.morphologyEx(v_mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, v_kern)))
-                v_proj = np.count_nonzero(v_lines, axis=0)
-                band_h = y_bot_scan - y_top_scan
+            if full_v_proj is not None and tx_w >= 80:
                 snapped = []
                 for frac in (0.25, 0.50, 0.75):
-                    ideal_rel = int(round((x_r_int - x_l_int) * frac))
-                    tol_rel = max(6, int(round((x_r_int - x_l_int) * 0.06)))
-                    lo = max(0, ideal_rel - tol_rel)
-                    hi = min(len(v_proj), ideal_rel + tol_rel + 1)
-                    if hi > lo and v_proj[lo:hi].max() >= band_h * 0.22:
-                        peak = lo + int(np.argmax(v_proj[lo:hi]))
-                        snapped.append(float(x_l_int + peak))
-                    else:
-                        snapped.append(tx_left + tx_w * frac)
+                    ideal = tx_left + tx_w * frac
+                    tol = max(6.0, tx_w * 0.06)
+                    hit = _snap_v_line(ideal - tol, ideal + tol, min_frac=0.22, prefer="strongest")
+                    snapped.append(hit if hit is not None else ideal)
                 if snapped[0] < snapped[1] - 12 and snapped[1] < snapped[2] - 12:
                     sub_splits = snapped
             base_hdr = rect_headers[reg1_idx]
