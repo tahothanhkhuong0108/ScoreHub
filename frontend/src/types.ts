@@ -94,6 +94,7 @@ export type Review = {
 };
 export type Cell = {
   pendingVerification?: boolean;
+  ocrFilledBlank?: boolean;
   id: string;
   columnKey: string;
   expectedValue: string | null;

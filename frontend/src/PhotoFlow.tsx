@@ -86,7 +86,7 @@ export function PhotoFlow({
         creating
           ? "Tạo lớp từ ảnh"
           : purpose === "entry"
-            ? "Nhập điểm"
+            ? "Nhập điểm & đối chiếu từ ảnh"
             : "Đối chiếu điểm"
       }
       onClose={() => {

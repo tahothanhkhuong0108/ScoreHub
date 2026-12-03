@@ -773,6 +773,63 @@ test("photo jobs create one roster, fill blank cells once and compare without ov
       assert.equal(cell.expectedValue, "0");
       assert.equal(cell.pendingVerification, pending);
     }
+
+    // Test cancel-all ("Hủy tất cả") on a class with existing + blank scores after wrong photo upload
+    const wbCancel = new ExcelJS.Workbook();
+    const wsCancel = wbCancel.addWorksheet("LopTestCancel");
+    wsCancel.addRow(["STT", "Mã học sinh", "Họ và tên", "ĐĐGtx 1", "ĐĐGtx 2"]);
+    wsCancel.addRow([1, "HS101", "Nguyễn Văn A", 6, null]);
+    const cForm = new FormData();
+    cForm.append("files", new Blob([await wbCancel.xlsx.writeBuffer()], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "CancelTest.xlsx");
+    const cUp = await fetch(base + "/api/imports", { method: "POST", headers: { cookie: cookieA }, body: cForm });
+    assert.equal(cUp.status, 200);
+    const cDraft = await cUp.json();
+    const cCommit = await request(`/imports/${cDraft.id}/commit`, {
+      sheets: [{ id: cDraft.sheets[0].id, selected: true, className: "Lớp test hủy", columns: cDraft.sheets[0].columns }],
+      images: [],
+    }, cookieA);
+    assert.equal(cCommit.response.status, 200);
+    const cancelClassId = cCommit.data.classIds[0];
+
+    module.worker.request = async () => ({
+      columns: [
+        { role: "studentId", label: "Mã học sinh" },
+        { role: "studentName", label: "Họ và tên" },
+        { role: "score:tx:1", label: "ĐĐGtx 1" },
+        { role: "score:tx:2", label: "ĐĐGtx 2" },
+      ],
+      rows: [[read("HS101"), read("Tên Khác Sai"), read("10"), read("9")]],
+    });
+    const wrongJob = await upload("entry", cancelClassId);
+    assert.equal(wrongJob.status, 202);
+    await finish(wrongJob.body.jobId);
+
+    const beforeCancel = (await request("/classes/" + cancelClassId)).data;
+    assert.equal(beforeCancel.pages.length, 1);
+    const stBefore = beforeCancel.students[0];
+    assert.equal(stBefore.ocrMeta?.name?.status, "mismatched");
+    const c1Before = stBefore.cells.find((c: any) => c.expectedValue === "6");
+    const c2Before = stBefore.cells.find((c: any) => c.expectedValue === "9");
+    assert.equal(c1Before.status, "mismatched");
+    assert.equal(c2Before.pendingVerification, true);
+    assert.equal(c2Before.ocrFilledBlank, true);
+
+    const cancelRes = await request(`/classes/${cancelClassId}/cells/cancel-all`, {}, cookieA, "POST");
+    assert.equal(cancelRes.response.status, 200);
+    assert.equal(cancelRes.data.ok, true);
+
+    const afterCancel = (await request("/classes/" + cancelClassId)).data;
+    assert.equal(afterCancel.pages.length, 0);
+    const stAfter = afterCancel.students[0];
+    assert.equal(stAfter.ocrMeta, null);
+    const c1After = stAfter.cells.find((c: any) => c.id === c1Before.id);
+    const c2After = stAfter.cells.find((c: any) => c.id === c2Before.id);
+    assert.equal(c1After.expectedValue, "6");
+    assert.equal(c1After.revision, null);
+    assert.equal(c1After.pendingVerification, false);
+    assert.equal(c2After.expectedValue, null);
+    assert.equal(c2After.revision, null);
+    assert.equal(c2After.pendingVerification, false);
   } finally { module.worker.request = original; }
 });
 

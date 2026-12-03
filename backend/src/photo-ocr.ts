@@ -770,13 +770,29 @@ export async function processPhotoPage(
         { upsert: true },
       );
       if (job.purpose === "entry" && equal) {
+        if (cell.pendingVerification && !cell.ocrFilledBlank) {
+          await ScoreCellModel.updateOne(
+            {
+              _id: cell._id,
+              expectedValue: cell.expectedValue,
+              finalGrade: cell.finalGrade,
+            },
+            { $set: { pendingVerification: false } },
+          );
+        }
         counts.skipped++;
         continue;
       }
       if (job.purpose === "entry" && confident) {
         const update = await ScoreCellModel.updateOne(
           { _id: cell._id, expectedValue: null, finalGrade: null },
-          { $set: { expectedValue: value, pendingVerification: true } },
+          {
+            $set: {
+              expectedValue: value,
+              pendingVerification: true,
+              ocrFilledBlank: true,
+            },
+          },
         );
         if (update.modifiedCount) {
           counts.written++;

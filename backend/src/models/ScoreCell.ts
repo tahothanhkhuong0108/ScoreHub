@@ -8,6 +8,7 @@ export interface ScoreCellDoc {
   columnKey: string;
   columnRole: string | null;
   pendingVerification?: boolean;
+  ocrFilledBlank?: boolean;
   expectedValue: string | null;
   expectedAddress: string | null;
   finalGrade: string | null;
@@ -21,6 +22,7 @@ const ScoreCellSchema = new Schema<RawDoc<ScoreCellDoc>>(
     columnKey: { type: String, required: true },
     columnRole: { type: String, default: null },
     pendingVerification: Boolean,
+    ocrFilledBlank: Boolean,
     expectedValue: { type: String, default: null },
     expectedAddress: { type: String, default: null },
     finalGrade: { type: String, default: null },

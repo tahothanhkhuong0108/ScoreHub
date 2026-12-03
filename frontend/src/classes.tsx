@@ -524,6 +524,21 @@ export function ClassPage() {
     },
     onError: (e) => toast(e.message, true),
   });
+  const cancelAllCells = useMutation({
+    mutationFn: () =>
+      post<{ ok: boolean; cancelled: number; revertedCells: number; pagesRemoved: number }>(
+        `/classes/${id}/cells/cancel-all`,
+        {},
+      ),
+    onSuccess: () => {
+      select(null);
+      void client.invalidateQueries({ queryKey: ["class", id] });
+      void client.invalidateQueries({ queryKey: ["classes"] });
+      void client.invalidateQueries({ queryKey: ["overview"] });
+      toast("Đã hủy toàn bộ kết quả ảnh và giữ nguyên bảng điểm hiện tại.");
+    },
+    onError: (e) => toast(e.message, true),
+  });
   const cancelJob = useMutation({
     mutationFn: (jobId: string) => post(`/jobs/${jobId}/cancel`, {}),
     onSuccess: () => {
@@ -918,18 +933,10 @@ export function ClassPage() {
             className="button primary"
             disabled={active}
             onClick={() => setPurpose("entry")}
+            title="Nhập điểm mới từ ảnh và tự động đối chiếu với bảng điểm hiện tại"
           >
             <Camera size={15} />
-            Nhập điểm từ ảnh
-          </button>
-          <button
-            type="button"
-            className="button secondary"
-            disabled={active}
-            onClick={() => setPurpose("compare")}
-            title="Đối chiếu điểm đã nhập với ảnh chụp"
-          >
-            Đối chiếu
+            Nhập điểm &amp; đối chiếu
           </button>
         </div>
       </div>
@@ -1139,18 +1146,47 @@ export function ClassPage() {
                 <option value="unreviewed">Chưa kiểm duyệt sai lệch</option>
               </select>
               {(() => {
-                const totalPending = counts.review + counts.mismatched;
-                return totalPending > 0 ? (
-                  <button
-                    type="button"
-                    className="button secondary small confirm-all-btn"
-                    title="Xác nhận tất cả các ô điểm và ô thông tin cần kiểm tra / không khớp"
-                    disabled={confirmAllCells.isPending}
-                    onClick={() => confirmAllCells.mutate()}
-                  >
-                    <Check size={14} />
-                    Xác nhận tất cả ({totalPending})
-                  </button>
+                const autoFilledPending = cls.students.reduce(
+                  (sum, s) =>
+                    sum +
+                    s.cells.filter(
+                      (c) => c.pendingVerification && c.status === "pending",
+                    ).length,
+                  0,
+                );
+                const totalPending =
+                  counts.review + counts.mismatched + autoFilledPending;
+                const hasUnconfirmedOcr =
+                  totalPending > 0 ||
+                  hasSuggestions ||
+                  cls.students.some((s) =>
+                    s.cells.some((c) => Boolean(c.revision && !c.review)),
+                  );
+                return hasUnconfirmedOcr ? (
+                  <>
+                    {totalPending > 0 && (
+                      <button
+                        type="button"
+                        className="button secondary small confirm-all-btn"
+                        title="Xác nhận tất cả các ô điểm và ô thông tin cần kiểm tra / không khớp"
+                        disabled={confirmAllCells.isPending || cancelAllCells.isPending || active}
+                        onClick={() => confirmAllCells.mutate()}
+                      >
+                        <Check size={14} />
+                        Xác nhận tất cả ({totalPending})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="button secondary small cancel-all-btn"
+                      title="Hủy toàn bộ kết quả nhận dạng từ ảnh chưa xác nhận và giữ nguyên bảng điểm hiện tại"
+                      disabled={cancelAllCells.isPending || confirmAllCells.isPending || active}
+                      onClick={() => cancelAllCells.mutate()}
+                    >
+                      <X size={14} />
+                      {cancelAllCells.isPending ? "Đang hủy…" : "Hủy tất cả"}
+                    </button>
+                  </>
                 ) : null;
               })()}
               {cls.pages.length > 0 && (

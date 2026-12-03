@@ -5853,6 +5853,19 @@ code {
   color: #fff;
 }
 
+.cancel-all-btn {
+  border-color: #f3b4b4;
+  color: #b91c1c;
+  background: #fff5f5;
+  white-space: nowrap;
+}
+
+.cancel-all-btn:hover:not(:disabled) {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #fff;
+}
+
 .meta-cell-matched {
   background: #f4fbf7 !important;
 }

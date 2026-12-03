@@ -981,6 +981,7 @@ app.patch(
         {
           $set: {
             pendingVerification: false,
+            ocrFilledBlank: false,
             finalGrade: raw,
             ...(updateExpected ? { expectedValue: raw } : {}),
           },
@@ -989,7 +990,14 @@ app.patch(
     } else {
       await ScoreCellModel.updateOne(
         { _id: cell.id },
-        { $set: { expectedValue: raw, finalGrade: raw, pendingVerification: false } },
+        {
+          $set: {
+            expectedValue: raw,
+            finalGrade: raw,
+            pendingVerification: false,
+            ocrFilledBlank: false,
+          },
+        },
       );
     }
     await ClassModel.updateOne(
@@ -1238,7 +1246,11 @@ app.post(
     for (const sid of studentIds) {
       for (const rawCell of cellsByStudent.get(sid) ?? []) {
         const presented = presentCell(rawCell, req.user.threshold);
-        if (!["review", "mismatched"].includes(presented.status)) continue;
+        if (
+          !["review", "mismatched"].includes(presented.status) &&
+          !rawCell.pendingVerification
+        )
+          continue;
         const latestRev = rawCell.revisions?.[0] ?? null;
         const targetVal =
           normalizeGrade(rawCell.expectedValue) ??
@@ -1267,6 +1279,7 @@ app.post(
             update: {
               $set: {
                 pendingVerification: false,
+                ocrFilledBlank: false,
                 finalGrade: targetVal,
                 ...(updateExpected ? { expectedValue: targetVal } : {}),
               },
@@ -1291,6 +1304,134 @@ app.post(
       });
     }
     res.json({ ok: true, confirmed: totalConfirmed });
+  }),
+);
+
+app.post(
+  "/api/classes/:id/cells/cancel-all",
+  route(async (req, res) => {
+    const cls = await ownedClass(req);
+    await ensureClassIdle(cls.id);
+    const students = cleanDocs(
+      await StudentModel.find({ classId: cls.id }).select({ _id: 1, ocrMeta: 1 }).lean(),
+    );
+    const studentIds = students.map((s) => s.id);
+    const cellsByStudent = await loadCellsWithRelations(studentIds);
+    const cellOps: any[] = [];
+    const revIdsToDelete: string[] = [];
+    const touchedPageIds = new Set<string>();
+    let revertedCells = 0;
+
+    for (const sid of studentIds) {
+      for (const rawCell of cellsByStudent.get(sid) ?? []) {
+        const confirmedRevIds = new Set(
+          (rawCell.reviews ?? [])
+            .map((r: any) => r.revisionId)
+            .filter(Boolean),
+        );
+        for (const rev of rawCell.revisions ?? []) {
+          if (!confirmedRevIds.has(rev.id)) {
+            revIdsToDelete.push(rev.id);
+            if (rev.pageId) touchedPageIds.add(rev.pageId);
+          }
+        }
+        if (rawCell.ocrFilledBlank && rawCell.pendingVerification) {
+          cellOps.push({
+            updateOne: {
+              filter: { _id: rawCell.id },
+              update: {
+                $set: {
+                  expectedValue: null,
+                  finalGrade: null,
+                  pendingVerification: false,
+                  ocrFilledBlank: false,
+                },
+              },
+            },
+          });
+          revertedCells++;
+        } else if (rawCell.pendingVerification || rawCell.ocrFilledBlank) {
+          cellOps.push({
+            updateOne: {
+              filter: { _id: rawCell.id },
+              update: {
+                $set: {
+                  pendingVerification: false,
+                  ocrFilledBlank: false,
+                },
+              },
+            },
+          });
+          revertedCells++;
+        }
+      }
+    }
+
+    if (revIdsToDelete.length) {
+      await OcrRevisionModel.deleteMany({ _id: { $in: revIdsToDelete } });
+    }
+    if (cellOps.length) {
+      await ScoreCellModel.bulkWrite(cellOps);
+    }
+
+    const metaRes = await StudentModel.updateMany(
+      { classId: cls.id, ocrMeta: { $ne: null } },
+      { $set: { ocrMeta: null } },
+    );
+
+    const classPages = cleanDocs(
+      await PageModel.find({ classId: cls.id }).select({ _id: 1 }).lean(),
+    );
+    const classPageIds = classPages.map((p) => p.id);
+    let obsDeleted = 0;
+    if (classPageIds.length) {
+      const pendingObs = cleanDocs(
+        await ObservationModel.find({
+          pageId: { $in: classPageIds },
+          status: "pending",
+        })
+          .select({ _id: 1, pageId: 1 })
+          .lean(),
+      );
+      if (pendingObs.length) {
+        for (const ob of pendingObs) {
+          if (ob.pageId) touchedPageIds.add(ob.pageId);
+        }
+        const delObs = await ObservationModel.deleteMany({
+          _id: { $in: pendingObs.map((o) => o.id) },
+        });
+        obsDeleted = delObs.deletedCount ?? 0;
+      }
+    }
+
+    let pagesRemoved = 0;
+    for (const pid of touchedPageIds) {
+      const [remRevs, remObs] = await Promise.all([
+        OcrRevisionModel.countDocuments({ pageId: pid }),
+        ObservationModel.countDocuments({ pageId: pid }),
+      ]);
+      if (remRevs === 0 && remObs === 0) {
+        await PageVariantModel.deleteMany({ pageId: pid });
+        const delP = await PageModel.deleteOne({ _id: pid, classId: cls.id });
+        pagesRemoved += delP.deletedCount ?? 0;
+      }
+    }
+
+    const totalCancelled =
+      revertedCells + revIdsToDelete.length + (metaRes.modifiedCount ?? 0) + obsDeleted;
+    if (totalCancelled || pagesRemoved) {
+      await ActivityModel.create({
+        ownerId: req.ownerKey,
+        classId: cls.id,
+        text: "Đã hủy kết quả nhận dạng chưa xác nhận và giữ nguyên bảng điểm hiện tại.",
+      });
+    }
+    res.json({
+      ok: true,
+      cancelled: totalCancelled,
+      revertedCells,
+      pagesRemoved,
+    });
   }),
 );
 
@@ -2573,7 +2714,13 @@ app.post(
     });
     await ScoreCellModel.updateOne(
       { _id: cell.id },
-      { $set: { finalGrade: normalizeGrade(body.finalGrade), pendingVerification: false } },
+      {
+        $set: {
+          finalGrade: normalizeGrade(body.finalGrade),
+          pendingVerification: false,
+          ocrFilledBlank: false,
+        },
+      },
     );
     await ActivityModel.create({
       ownerId: req.ownerKey,
