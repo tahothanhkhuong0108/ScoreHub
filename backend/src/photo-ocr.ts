@@ -452,10 +452,8 @@ export async function processPhotoPage(
         externalId =
           "HS-" + pageId.split(":").slice(-2).join("-") + "-" + (i + 1);
     }
-    const rowCrop = scan.rowCrops?.[String(i)];
-    const rowCropAssetId = rowCrop
-      ? (await saveDerived(job.ownerId, rowCrop)).id
-      : null;
+    // Row-crop evidence images are disabled in the backend pipeline
+    const rowCropAssetId = null;
     const rowBirthIdx = scan.columns.findIndex((c) => c.role === "birthDate");
     const rowHomeIdx = scan.columns.findIndex((c) => c.role === "homeroom");
     const rowSheetIdx = scan.columns.findIndex((c) => c.role === "sheetCount");

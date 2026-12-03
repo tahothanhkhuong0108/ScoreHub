@@ -190,36 +190,22 @@ const SCORE_KEY_META: Record<string, { role: string; label: string }> = {
   thi: { role: "score:exam", label: "Điểm thi" },
 };
 
-const TABLE_PROMPT = `You are reading a Vietnamese school/university gradebook (Sổ điểm) photo.
-Extract EVERY student row visible in this table image accurately.
+const TABLE_PROMPT = `Extract all student score rows from this Vietnamese gradebook photo. No bounding boxes, no coordinates, no explanations.
+
+Score column keys:
+- "tx1","tx2","tx3","tx4" = ĐĐGtx 1..4
+- "gk" = ĐĐG gk, "ck" = ĐĐG ck, "tb" = ĐTB mhk, "tb1"/"tb2"/"tbcn" = HK1/HK2/CN
+- "qt1","qt2","thi" = university grades, "d1","d2" = compact 2-column grades
 
 Rules:
-1. Read the column headers and map each score column to one of these exact keys:
-   - "tx1", "tx2", "tx3", "tx4" for ĐĐGtx 1..4 (Điểm đánh giá thường xuyên)
-   - "gk" for ĐĐG gk (Điểm đánh giá giữa kỳ)
-   - "ck" for ĐĐG ck (Điểm đánh giá cuối kỳ)
-   - "tb" for ĐTB mhk / ĐTB (Điểm trung bình), or "tb1", "tb2", "tbcn" if HK1 / HK2 / Cả năm
-   - "qt1", "qt2", "thi" for university component/exam grades
-   - "d1", "d2" for compact 2-column score sheets
-2. For each student row, output:
-   - "stt": integer row number printed in the STT column (or sequential 1..N if not printed)
-   - "studentId": printed student ID / Mã học sinh / MSSV string if present, else null
-   - "name": student full name (Vietnamese)
-   - "scores": object mapping ONLY the detected score column keys to the handwritten score string (e.g. "8", "9.5", "7.8", "Đ", "CĐ") or null if the cell is blank.
-3. IMPORTANT for Vietnamese gradebooks:
-   - If a cell has a crossed-out blue/black score AND a corrected RED ink score, ALWAYS output the corrected RED ink score.
-   - If a cell has two valid scores written side by side (not crossed out), output the higher score (e.g. "9").
-   - Use "." as decimal separator (e.g. "8.5", not "8,5").
-   - Do NOT invent or calculate averages; if a column is empty/blank, return null for every cell in it.
-   - Keep exact row alignment: verify each score is on the exact same horizontal line as its STT and student name.
+- Crossed-out blue/black + corrected RED ink -> output ONLY the RED score.
+- Two valid scores in one cell -> output the higher score.
+- Use "." for decimals (e.g. "8.5"). Do NOT invent averages.
+- Keep exact horizontal row alignment with STT and name.
+- To save tokens: OMIT blank score keys from "scores", and OMIT "studentId" if not printed on the sheet.
 
-Return STRICT JSON only:
-{
-  "columns": ["tx1", "tx2", "gk"],
-  "rows": [
-    {"stt": 1, "studentId": null, "name": "Nguyễn Văn A", "scores": {"tx1": "8.5", "tx2": null, "gk": "7.5"}}
-  ]
-}`;
+Strict JSON:
+{"columns":["tx1","tx2","gk"],"rows":[{"stt":1,"name":"Nguyễn Văn A","scores":{"tx1":"8.5","gk":"7.5"}}]}`;
 
 const EMPTY_POLY: [number, number][] = [
   [0, 0],
