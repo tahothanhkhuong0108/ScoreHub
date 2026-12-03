@@ -15,12 +15,13 @@ import {
   ArrowDownToLine,
   ArrowRight,
   Check,
+  CheckCircle2,
   ChevronDown,
   Columns2,
-  FileImage,
   FileSpreadsheet,
   GraduationCap,
   LoaderCircle,
+  Mail,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -28,6 +29,7 @@ import {
   RotateCw,
   ScanLine,
   Search,
+  Send,
   SlidersHorizontal,
   Trash2,
   Users,
@@ -58,7 +60,7 @@ import type {
   Student,
 } from "./types";
 import { ReviewPanel } from "./review";
-import { Documents } from "./documents";
+import "./email-alert.css";
 
 function formatBirthDate(raw?: string) {
   if (!raw) return "—";
@@ -392,22 +394,13 @@ export function ClassPage() {
   const { id } = useParams(),
     [params, setParams] = useSearchParams(),
     toast = useToast(),
-    client = useQueryClient();
-  const tab = params.get("view") === "documents" ? "documents" : "scores";
-  function setTab(nextTab: "scores" | "documents") {
-    const next = new URLSearchParams(params);
-    if (nextTab === "documents") {
-      next.set("view", "documents");
-      next.delete("cell");
-    } else {
-      next.delete("view");
-    }
-    setParams(next, { replace: true });
-  }
+    client = useQueryClient(),
+    user = useUser();
   const [search, setSearch] = useState(""),
     [filter, setFilter] = useState<Status | "all" | "unreviewed">("all"),
     [edit, setEdit] = useState(false),
     [add, setAdd] = useState(false),
+    [finalizeOpen, setFinalizeOpen] = useState(false),
     [purpose, setPurpose] = useState<"entry"|"compare"|null>(null),
     [showJob, setShowJob] = useState(false),
     seenActive = useRef(false),
@@ -482,7 +475,6 @@ export function ClassPage() {
     ) {
       setViewerPageId("");
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
     }
@@ -504,7 +496,6 @@ export function ClassPage() {
     onSuccess: () => {
       setEditingCell(null);
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
     },
     onError: (e) => toast(e.message, true),
@@ -514,7 +505,6 @@ export function ClassPage() {
       patch(`/classes/${id}/cells/${cellId}`, { confirm: true }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
     },
     onError: (e) => toast(e.message, true),
@@ -527,7 +517,6 @@ export function ClassPage() {
       ),
     onSuccess: (d) => {
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
       toast(`Đã xác nhận ${d.confirmed} ô.`);
@@ -550,7 +539,6 @@ export function ClassPage() {
       }),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
       toast("Đã xác nhận thông tin khớp.");
@@ -576,7 +564,6 @@ export function ClassPage() {
     onSuccess: () => {
       setEditingMeta(null);
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
       toast("Đã cập nhật thông tin.");
@@ -591,7 +578,6 @@ export function ClassPage() {
       ),
     onSuccess: (student) => {
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
       if (student?.id) {
@@ -626,7 +612,6 @@ export function ClassPage() {
     }) => post(`/classes/${id}/suggestions/columns`, payload),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       toast("Đã bổ sung cột điểm.");
     },
     onError: (e) => toast(e.message, true),
@@ -637,7 +622,6 @@ export function ClassPage() {
     ) => post(`/classes/${id}/suggestions/accept-all`, { columns }),
     onSuccess: (d: any) => {
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
       const rowsAdded = d?.addedRows ?? 0;
@@ -666,7 +650,6 @@ export function ClassPage() {
     onSuccess: (_d, studentId) => {
       if (expandedStudentId === studentId) setExpandedStudentId(null);
       void client.invalidateQueries({ queryKey: ["class", id] });
-      void client.invalidateQueries({ queryKey: ["class-versions", id] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       toast("Đã xóa học sinh.");
     },
@@ -909,6 +892,15 @@ export function ClassPage() {
             <ArrowDownToLine size={15} />
             Xuất Excel
           </a>
+          <button
+            type="button"
+            className="button secondary finalize-save-btn"
+            disabled={active || !cls.students.length}
+            onClick={() => setFinalizeOpen(true)}
+          >
+            <CheckCircle2 size={15} />
+            Xác nhận lưu bảng điểm
+          </button>
           <button className="button primary" disabled={active} popoverTarget="score-actions" onClick={e=>{
             const panel=document.getElementById("score-actions")!;
             const rect=e.currentTarget.getBoundingClientRect();
@@ -942,14 +934,11 @@ export function ClassPage() {
           <Search size={17} />
           <div>
             Có {cls.pages.reduce((n, p) => n + p._count.observations, 0)} hàng
-            chưa ghép chắc chắn với học sinh.{" "}
-            <button className="text-link" onClick={() => setTab("documents")}>
-              Mở Tài liệu gốc để ghép hàng <ArrowRight size={13} />
-            </button>
+            chưa ghép chắc chắn với học sinh từ ảnh tải lên.
           </div>
         </div>
       )}
-      {tab === "scores" && hasSuggestions && (
+      {hasSuggestions && (
         <section className="suggestion-strip">
           <div className="suggestion-strip-head">
             <button
@@ -988,13 +977,6 @@ export function ClassPage() {
               >
                 <Check size={13} />
                 Chấp nhận tất cả
-              </button>
-              <button
-                type="button"
-                className="text-link"
-                onClick={() => setTab("documents")}
-              >
-                Ghép hàng thủ công <ArrowRight size={13} />
               </button>
             </div>
           </div>
@@ -1082,20 +1064,20 @@ export function ClassPage() {
       )}
       <div className="detail-tab-row">
         <div className="tabs">
-          <button
-            className={tab === "scores" ? "selected" : ""}
-            onClick={() => setTab("scores")}
-          >
+          <button type="button" className="selected">
             <FileSpreadsheet size={16} />
             Bảng điểm<span>{cls.students.length}</span>
           </button>
-          <button
-            className={tab === "documents" ? "selected" : ""}
-            onClick={() => setTab("documents")}
-          >
-            <FileImage size={16} />
-            Phiên bản<span>1</span>
-          </button>
+          {cls.finalizedAt && (
+            <span
+              className={`finalize-status-pill ${cls.dirtySinceFinalize ? "dirty" : "clean"}`}
+            >
+              <CheckCircle2 size={13} />
+              {cls.dirtySinceFinalize
+                ? "Có thay đổi chưa xác nhận lại"
+                : `Đã xác nhận bản cuối · ${new Date(cls.finalizedAt).toLocaleString("vi-VN", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" })}`}
+            </span>
+          )}
         </div>
         <button
           className="text-button muted"
@@ -1106,18 +1088,11 @@ export function ClassPage() {
           {cls.archived ? "Khôi phục lớp" : "Lưu trữ lớp"}
         </button>
       </div>
-      {tab === "documents" ? (
-        <Documents
-          cls={cls}
-          active={Boolean(active)}
-          onOcr={(pageId) => ocr.mutate([pageId])}
-        />
-      ) : (
-        <div
-          className={`score-workspace ${
-            selectedCell ? "with-review" : activeSplit ? "with-sheet" : ""
-          }`}
-        >
+      <div
+        className={`score-workspace ${
+          selectedCell ? "with-review" : activeSplit ? "with-sheet" : ""
+        }`}
+      >
           <section className="panel scores-panel">
             <div className="table-toolbar">
               <div className="search-input">
@@ -1710,7 +1685,7 @@ export function ClassPage() {
                                     ) : (
                                       <div className="row-evidence-empty">
                                         <ScanLine size={15} />
-                                        {cls.pages.length ? (
+                                        {cls.pages.length > 0 && (
                                           <button
                                             type="button"
                                             className="button secondary small"
@@ -1720,14 +1695,6 @@ export function ClassPage() {
                                             }
                                           >
                                             Đối chiếu điểm
-                                          </button>
-                                        ) : (
-                                          <button
-                                            type="button"
-                                            className="button secondary small"
-                                            onClick={() => setTab("documents")}
-                                          >
-                                            Tài liệu gốc
                                           </button>
                                         )}
                                       </div>
@@ -1815,10 +1782,22 @@ export function ClassPage() {
             )
           )}
         </div>
-      )}
       {purpose && <PhotoFlow classId={cls.id} purpose={purpose} onClose={()=>setPurpose(null)} />}
       {edit && <ClassForm initial={cls} onClose={() => setEdit(false)} />}
       {add && <AddStudent classId={cls.id} onClose={() => setAdd(false)} />}
+      {finalizeOpen && (
+        <FinalizeClassModal
+          cls={cls}
+          defaultAutoSend={Boolean(user.smtpAutoSend)}
+          hasSmtpConfig={Boolean(user.hasSmtpConfig)}
+          onClose={() => setFinalizeOpen(false)}
+          onSuccess={() => {
+            void client.invalidateQueries({ queryKey: ["class", id] });
+            void client.invalidateQueries({ queryKey: ["classes"] });
+            void client.invalidateQueries({ queryKey: ["class-email-logs", id] });
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -1981,9 +1960,9 @@ function SheetViewer({
           </>
         ) : (
           <Empty
-            icon={<FileImage size={28} />}
+            icon={<FileSpreadsheet size={28} />}
             title="Trang chưa có ảnh"
-            description="Thêm ảnh trong tab Tài liệu gốc."
+            description="Hãy tải ảnh mới từ nút Xử lý bảng điểm."
           />
         )}
       </div>
@@ -2003,7 +1982,6 @@ function AddStudent({
     mutationFn: (body: unknown) => post(`/classes/${classId}/students`, body),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: ["class", classId] });
-      void client.invalidateQueries({ queryKey: ["class-versions", classId] });
       void client.invalidateQueries({ queryKey: ["classes"] });
       toast("Đã thêm học sinh.");
       onClose();
@@ -2045,6 +2023,243 @@ function AddStudent({
           </button>
         </div>
       </form>
+    </Modal>
+  );
+}
+
+function FinalizeClassModal({
+  cls,
+  defaultAutoSend,
+  hasSmtpConfig,
+  onClose,
+  onSuccess,
+}: {
+  cls: ClassDetail;
+  defaultAutoSend: boolean;
+  hasSmtpConfig: boolean;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const toast = useToast();
+  const [autoSend, setAutoSend] = useState(defaultAutoSend && hasSmtpConfig);
+  const [resendAlreadySent, setResendAlreadySent] = useState(false);
+  const [doneResult, setDoneResult] = useState<{
+    finalizedAt: string;
+    lowScoreCount: number;
+    lowWithEmailCount: number;
+    lowMissingEmailCount: number;
+    emailSummary: {
+      triggered: boolean;
+      reason?: string;
+      sentCount: number;
+      failedCount: number;
+      skippedCount: number;
+      alreadySentCount: number;
+    };
+  } | null>(null);
+
+  const lowStats = useMemo(() => {
+    let lowTotal = 0;
+    let withEmail = 0;
+    for (const s of cls.students) {
+      const hasLow = s.cells.some((c) => {
+        const raw = String(c.finalGrade ?? c.expectedValue ?? "")
+          .trim()
+          .replace(",", ".");
+        return /^\d+(\.\d+)?$/.test(raw) && Number(raw) < 5;
+      });
+      if (!hasLow) continue;
+      lowTotal++;
+      const fields = Object.entries(s.extraFields ?? {});
+      const hit = String(
+        s.extraFields?.Email ??
+          fields.find(([k]) => /e-?mail/i.test(k))?.[1] ??
+          "",
+      ).trim();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(hit)) withEmail++;
+    }
+    return { lowTotal, withEmail, missing: lowTotal - withEmail };
+  }, [cls.students]);
+
+  const finalize = useMutation({
+    mutationFn: () =>
+      post<NonNullable<typeof doneResult>>(`/classes/${cls.id}/finalize`, {
+        autoSend,
+        resendAlreadySent,
+      }),
+    onSuccess: (res) => {
+      setDoneResult(res);
+      onSuccess();
+      if (res.emailSummary.triggered && res.emailSummary.sentCount > 0) {
+        toast(
+          `Đã xác nhận lưu bảng điểm và tự động gửi ${res.emailSummary.sentCount} email (< 5 điểm).`,
+        );
+      } else {
+        toast("Đã xác nhận lưu bảng điểm cuối.");
+      }
+    },
+    onError: (e) => toast(e.message, true),
+  });
+
+  return (
+    <Modal title="Xác nhận lưu bảng điểm cuối" onClose={onClose}>
+      <div className="modal-form finalize-modal-body">
+        {!doneResult ? (
+          <>
+            <p className="finalize-intro">
+              Xác nhận bảng điểm lớp <strong>{cls.name}</strong> là bản chính
+              thức sau khi hoàn tất nhập điểm và đối chiếu.
+            </p>
+            <div className="finalize-summary-grid">
+              <div>
+                <span>Sĩ số lớp</span>
+                <strong>{cls.students.length} học sinh</strong>
+              </div>
+              <div>
+                <span>Số cột điểm</span>
+                <strong>{cls.columns.length} cột</strong>
+              </div>
+              <div>
+                <span>Học sinh có điểm &lt; 5</span>
+                <strong className={lowStats.lowTotal > 0 ? "red-text" : ""}>
+                  {lowStats.lowTotal} học sinh
+                </strong>
+              </div>
+              <div>
+                <span>Đã có email nhận</span>
+                <strong>
+                  {lowStats.withEmail}/{lowStats.lowTotal} học sinh
+                </strong>
+              </div>
+            </div>
+
+            {hasSmtpConfig ? (
+              <div className="finalize-autosend-panel">
+                <label className="finalize-check-row">
+                  <input
+                    type="checkbox"
+                    checked={autoSend}
+                    onChange={(e) => setAutoSend(e.target.checked)}
+                  />
+                  <div>
+                    <strong>
+                      <Send size={13} /> Tự động gửi email bảng điểm cho học sinh
+                      dưới 5 điểm
+                    </strong>
+                    <small>
+                      {lowStats.withEmail > 0
+                        ? `Sẽ tự động gửi toàn bộ bảng điểm + file Excel cho ${lowStats.withEmail} học sinh < 5 đã có email.`
+                        : "Hiện chưa có học sinh dưới 5 điểm nào có địa chỉ email."}
+                    </small>
+                  </div>
+                </label>
+                {autoSend && lowStats.withEmail > 0 && (
+                  <label className="finalize-check-row sub">
+                    <input
+                      type="checkbox"
+                      checked={resendAlreadySent}
+                      onChange={(e) => setResendAlreadySent(e.target.checked)}
+                    />
+                    <span>
+                      Gửi lại cả những học sinh đã từng gửi trước đó
+                    </span>
+                  </label>
+                )}
+              </div>
+            ) : (
+              <div className="notice">
+                <Mail size={16} />
+                <div>
+                  Chưa cấu hình Google SMTP để gửi tự động.{" "}
+                  <Link
+                    to="/settings?tab=smtp"
+                    className="text-link"
+                    onClick={onClose}
+                  >
+                    Thiết lập trong Cài đặt
+                  </Link>
+                </div>
+              </div>
+            )}
+
+            <div className="form-footer">
+              <button
+                type="button"
+                className="button secondary"
+                disabled={finalize.isPending}
+                onClick={onClose}
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                className="button primary"
+                disabled={finalize.isPending}
+                onClick={() => finalize.mutate()}
+              >
+                {finalize.isPending ? (
+                  <>
+                    <LoaderCircle className="spin" size={16} />
+                    Đang xác nhận…
+                  </>
+                ) : autoSend && lowStats.withEmail > 0 ? (
+                  <>
+                    <Send size={15} />
+                    Xác nhận &amp; Gửi email ngay
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 size={16} />
+                    Xác nhận lưu bảng điểm
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div className="finalize-done-box">
+            <div className="finalize-done-head">
+              <CheckCircle2 size={22} />
+              <div>
+                <strong>Đã xác nhận lưu bảng điểm cuối!</strong>
+                <p>
+                  Lúc{" "}
+                  {new Date(doneResult.finalizedAt).toLocaleString("vi-VN")}
+                </p>
+              </div>
+            </div>
+            {doneResult.emailSummary.triggered ? (
+              <div className="finalize-done-mail">
+                Đã tự động gửi{" "}
+                <strong>{doneResult.emailSummary.sentCount}</strong> email bảng
+                điểm kèm Excel
+                {doneResult.emailSummary.failedCount > 0 &&
+                  ` · ${doneResult.emailSummary.failedCount} thất bại`}
+                {doneResult.emailSummary.alreadySentCount > 0 &&
+                  ` · ${doneResult.emailSummary.alreadySentCount} đã gửi trước đó`}
+                {doneResult.lowMissingEmailCount > 0 &&
+                  ` · ${doneResult.lowMissingEmailCount} chưa có email`}
+                .
+              </div>
+            ) : (
+              doneResult.emailSummary.reason && (
+                <div className="finalize-done-mail muted">
+                  {doneResult.emailSummary.reason}
+                </div>
+              )
+            )}
+            <div className="form-footer">
+              <button
+                type="button"
+                className="button primary"
+                onClick={onClose}
+              >
+                Đóng
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }

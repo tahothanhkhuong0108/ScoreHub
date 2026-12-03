@@ -539,10 +539,11 @@ export async function buildDraft(
 
 export async function sampleDraft(ownerId: string) {
   const inputs: { asset: AssetDoc; group: string }[] = [];
+  const sampleGroups = new Set(["BANGDIEM", "DIEMMOI", "Ảnh test THPT"]);
   for (const folder of await readdir(path.join(root, "data"), {
     withFileTypes: true,
   })) {
-    if (!folder.isDirectory()) continue;
+    if (!folder.isDirectory() || !sampleGroups.has(folder.name)) continue;
     for (const name of await readdir(path.join(root, "data", folder.name))) {
       if (name.startsWith("~$") || !/\.(jpe?g|png|xlsx|pdf)$/i.test(name))
         continue;

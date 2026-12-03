@@ -283,13 +283,13 @@ function Shell() {
   const classMatch = useMatch("/classes/:id");
   const classId = classMatch?.params.id;
   const [searchParams] = useSearchParams();
+  void searchParams;
   const classQuery = useQuery({
     queryKey: ["class", classId],
     queryFn: () => api<ClassDetail>(`/classes/${classId}`),
     enabled: Boolean(classId),
   });
-  const classTabLabel =
-    searchParams.get("view") === "documents" ? "Phiên bản" : "Bảng điểm";
+  const classTabLabel = "Bảng điểm";
   const [sidebarWidth, setSidebarWidth] = useState(() => {
     const saved = Number(localStorage.getItem("scorehub.sidebar.width"));
     return Number.isFinite(saved) && saved >= 200 && saved <= 360 ? saved : 248;

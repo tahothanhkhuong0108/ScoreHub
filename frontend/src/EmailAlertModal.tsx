@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +13,7 @@ import {
   RotateCcw,
   Send,
   Settings2,
+  UserPlus,
   X,
 } from "lucide-react";
 import { patch, post } from "./api";
@@ -21,14 +22,23 @@ import { useToast } from "./ui";
 import type {
   ClassDetail,
   ClassEmailLogs,
-  Column,
   Student,
 } from "./types";
 import "./email-alert.css";
 
+export type LowScoreColumnInfo = {
+  key: string;
+  shortLabel: string;
+  fullLabel: string;
+  score: number;
+};
+
 export type LowScoreItem = {
   student: Student;
-  score: number;
+  /** Lowest score among < 5 columns, used for badge summary */
+  minScore: number;
+  /** All columns where this student scored < 5 */
+  lowColumns: LowScoreColumnInfo[];
   email: string;
   phone: string;
 };
@@ -54,8 +64,8 @@ type SendResponse = {
 const DEFAULT_MESSAGE = [
   "Kính gửi phụ huynh và em {ten_hoc_sinh},",
   "",
-  "Giáo viên phụ trách xin gửi thông báo kết quả kiểm tra môn {mon_hoc} của lớp {lop}.",
-  "Hiện tại em có điểm {cot_diem} đạt {diem} điểm (dưới ngưỡng 5 điểm). Gia đình và em vui lòng xem chi tiết bảng điểm bên dưới cùng tệp Excel đính kèm để kịp thời ôn tập và cải thiện trong thời gian tới.",
+  "Giáo viên phụ trách xin gửi thông báo bảng điểm học tập {mon_va_lop}.",
+  "Hiện tại em có điểm dưới ngưỡng 5 ở các mục: {cac_cot_duoi_5}. Gia đình và em vui lòng xem chi tiết toàn bộ bảng điểm bên dưới cùng tệp Excel đính kèm để kịp thời ôn tập và cải thiện trong thời gian tới.",
   "",
   "Trân trọng,",
 ].join("\n");
@@ -77,6 +87,18 @@ function friendlyColLabel(label: string) {
   };
   if (key.startsWith("điểmthikếtthúc")) return "Điểm thi kết thúc";
   return names[key] ?? label;
+}
+
+function cleanSubject(cls: Pick<ClassDetail, "subject">) {
+  const s = (cls.subject || "").trim();
+  if (!s || /^tài liệu tải lên$/i.test(s)) return "";
+  return s;
+}
+
+function formatClassLabel(name: string) {
+  const n = (name || "").trim();
+  if (!n) return "";
+  return /^lớp\b/i.test(n) ? n : `lớp ${n}`;
 }
 
 function parseNum(raw: string | null | undefined): number | null {
@@ -122,7 +144,6 @@ function formatSentTime(iso: string) {
 
 export function EmailAlertModal({
   cls,
-  column,
   items,
   initialSelectedIds,
   emailLogs,
@@ -130,7 +151,6 @@ export function EmailAlertModal({
   onRefreshContacts,
 }: {
   cls: ClassDetail;
-  column: Column & { fullLabel: string };
   items: LowScoreItem[];
   initialSelectedIds?: string[];
   emailLogs?: ClassEmailLogs;
@@ -141,46 +161,54 @@ export function EmailAlertModal({
   const toast = useToast();
   const client = useQueryClient();
 
-  const defaultSelected = useMemo(() => {
-    if (initialSelectedIds?.length) return new Set(initialSelectedIds);
-    return new Set(items.filter((i) => i.email).map((i) => i.student.id));
-  }, [initialSelectedIds, items]);
+  const withEmail = useMemo(() => items.filter((i) => Boolean(i.email)), [items]);
+  const withoutEmail = useMemo(() => items.filter((i) => !i.email), [items]);
 
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(defaultSelected);
+  const [listTab, setListTab] = useState<"has_email" | "no_email">(() =>
+    withEmail.length > 0 ? "has_email" : "no_email",
+  );
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => {
+    if (initialSelectedIds?.length) {
+      return new Set(
+        initialSelectedIds.filter((id) =>
+          withEmail.some((i) => i.student.id === id),
+        ),
+      );
+    }
+    return new Set(withEmail.map((i) => i.student.id));
+  });
   const [focusedId, setFocusedId] = useState<string>(
-    initialSelectedIds?.[0] || items[0]?.student.id || "",
+    initialSelectedIds?.[0] ||
+      withEmail[0]?.student.id ||
+      withoutEmail[0]?.student.id ||
+      "",
   );
-  const [filterMode, setFilterMode] = useState<
-    "all" | "unsent" | "sent" | "missing"
-  >("all");
   const [rightTab, setRightTab] = useState<"preview" | "compose">("preview");
-  const [subject, setSubject] = useState(
-    `[Thông báo học tập] Kết quả ${column.fullLabel} - ${cls.name} · {ten_hoc_sinh}`,
-  );
+  const subjText = cleanSubject(cls);
+  const defaultSubj = `[Thông báo học tập] Bảng điểm${subjText ? ` môn ${subjText}` : ""} - ${cls.name} · {ten_hoc_sinh}`;
+  const [subject, setSubject] = useState(defaultSubj);
   const [message, setMessage] = useState(DEFAULT_MESSAGE);
   const [attachExcel, setAttachExcel] = useState(true);
-  const [editingEmailFor, setEditingEmailFor] = useState("");
-  const [savingEmail, setSavingEmail] = useState(false);
+  const [savingStudentId, setSavingStudentId] = useState("");
   const [lastReport, setLastReport] = useState<SendResponse | null>(null);
 
-  const focusedItem =
-    items.find((i) => i.student.id === focusedId) || items[0] || null;
+  // If all missing emails get filled, auto-switch to the "Có Email" list cleanly
+  useEffect(() => {
+    if (listTab === "no_email" && withoutEmail.length === 0 && withEmail.length > 0) {
+      setListTab("has_email");
+    }
+  }, [listTab, withoutEmail.length, withEmail.length]);
 
-  const filteredItems = useMemo(() => {
-    return items.filter((item) => {
-      const log = emailLogs?.latestByStudent?.[item.student.id];
-      if (filterMode === "unsent") return Boolean(item.email) && log?.status !== "sent";
-      if (filterMode === "sent") return log?.status === "sent";
-      if (filterMode === "missing") return !item.email;
-      return true;
-    });
-  }, [items, emailLogs, filterMode]);
+  const focusedItem =
+    items.find((i) => i.student.id === focusedId) ||
+    withEmail[0] ||
+    withoutEmail[0] ||
+    null;
 
   const sendMutation = useMutation({
     mutationFn: (studentIds: string[]) =>
       post<SendResponse>(`/classes/${cls.id}/send-low-score-emails`, {
         studentIds,
-        columnKey: column.key,
         subject: subject.trim(),
         message: message.trim(),
         attachExcel,
@@ -189,7 +217,7 @@ export function EmailAlertModal({
       setLastReport(res);
       void client.invalidateQueries({ queryKey: ["class-email-logs", cls.id] });
       if (res.sentCount > 0 && res.failedCount === 0) {
-        toast(`Đã gửi thành công ${res.sentCount} email cảnh báo điểm < 5.`);
+        toast(`Đã gửi thành công ${res.sentCount} email bảng điểm (< 5đ).`);
       } else if (res.sentCount > 0 && res.failedCount > 0) {
         toast(
           `Đã gửi ${res.sentCount} email, ${res.failedCount} email thất bại (có thể bấm Gửi lại).`,
@@ -214,19 +242,16 @@ export function EmailAlertModal({
     });
   }
 
-  function selectAllVisible() {
-    const validIds = filteredItems
-      .filter((i) => i.email)
-      .map((i) => i.student.id);
-    setSelectedIds(new Set(validIds));
-  }
-
-  async function saveInlineEmail(e: FormEvent<HTMLFormElement>, item: LowScoreItem) {
+  async function saveInlineEmail(
+    e: FormEvent<HTMLFormElement>,
+    item: LowScoreItem,
+  ) {
     e.preventDefault();
-    const formData = new FormData(e.currentTarget);
+    const form = e.currentTarget;
+    const formData = new FormData(form);
     const email = String(formData.get("email") || "").trim();
     if (!email) return;
-    setSavingEmail(true);
+    setSavingStudentId(item.student.id);
     try {
       await patch(`/classes/${cls.id}/students/${item.student.id}/contact`, {
         email,
@@ -234,24 +259,27 @@ export function EmailAlertModal({
       });
       await onRefreshContacts();
       setSelectedIds((prev) => new Set(prev).add(item.student.id));
-      setEditingEmailFor("");
-      toast("Đã lưu email học sinh.");
+      setFocusedId(item.student.id);
+      form.reset();
+      toast(
+        `Đã thêm email cho ${item.student.name || item.student.externalId} và chuyển sang mục Có Email.`,
+      );
     } catch (err) {
       toast((err as Error).message, true);
     } finally {
-      setSavingEmail(false);
+      setSavingStudentId("");
     }
   }
 
   const sendableSelectedIds = useMemo(
     () =>
-      items
-        .filter((i) => selectedIds.has(i.student.id) && i.email)
+      withEmail
+        .filter((i) => selectedIds.has(i.student.id))
         .map((i) => i.student.id),
-    [items, selectedIds],
+    [withEmail, selectedIds],
   );
 
-  // Build live preview data for the focused student
+  // Build live preview data for the focused student (whole gradebook)
   const preview = useMemo(() => {
     if (!focusedItem) return null;
     const s = focusedItem.student;
@@ -266,14 +294,24 @@ export function EmailAlertModal({
       };
     });
     const lowCols = scoreRows.filter((r) => r.numeric !== null && r.numeric < 5);
+    const lowSummary = lowCols
+      .map((c) => `${c.label} (${c.numeric!.toLocaleString("vi-VN")})`)
+      .join(", ");
+    const lopRaw = s.homeroom || cls.name;
+    const monVaLop = [subjText ? `môn ${subjText}` : "", formatClassLabel(lopRaw)]
+      .filter(Boolean)
+      .join(" của ");
+
     const vars: Record<string, string> = {
       ten_hoc_sinh: s.name || s.externalId,
       ma_hoc_sinh: s.externalId || "—",
-      lop: s.homeroom || cls.name,
-      mon_hoc: cls.subject || cls.description || cls.name,
+      lop: lopRaw,
+      mon_hoc: subjText || cls.name,
+      mon_va_lop: monVaLop || cls.name,
       hoc_ky: cls.term || "",
-      cot_diem: column.fullLabel,
-      diem: focusedItem.score.toLocaleString("vi-VN"),
+      cot_diem: lowCols[0]?.label || "bảng điểm",
+      diem: focusedItem.minScore.toLocaleString("vi-VN"),
+      cac_cot_duoi_5: lowSummary || "chưa có",
     };
     return {
       student: s,
@@ -284,7 +322,7 @@ export function EmailAlertModal({
       renderedMessage: interpolate(message, vars),
       filename: safeExcelFilename(s),
     };
-  }, [focusedItem, cls, column, subject, message]);
+  }, [focusedItem, cls, subjText, subject, message]);
 
   const failedIdsFromLastRun = useMemo(
     () =>
@@ -293,11 +331,6 @@ export function EmailAlertModal({
         .map((r) => r.studentId) ?? [],
     [lastReport],
   );
-
-  const missingCount = items.filter((i) => !i.email).length;
-  const sentBeforeCount = items.filter(
-    (i) => emailLogs?.latestByStudent?.[i.student.id]?.status === "sent",
-  ).length;
 
   return (
     <div
@@ -318,12 +351,12 @@ export function EmailAlertModal({
               <Mail size={18} />
             </div>
             <div>
-              <h2 id="email-modal-title">Gửi email cảnh báo điểm &lt; 5</h2>
+              <h2 id="email-modal-title">Gửi bảng điểm cảnh báo (&lt; 5 điểm)</h2>
               <p>
                 {cls.name}
-                {cls.subject ? ` · Môn ${cls.subject}` : ""} ·{" "}
-                <strong>{column.fullLabel}</strong> · {items.length} học sinh
-                đường màu đỏ
+                {subjText ? ` · Môn ${subjText}` : ""} ·{" "}
+                <strong>{items.length} học sinh</strong> có điểm dưới 5 trên toàn
+                bảng điểm
               </p>
             </div>
           </div>
@@ -391,9 +424,6 @@ export function EmailAlertModal({
                     · <strong>{lastReport.failedCount}</strong> thất bại
                   </>
                 )}
-                {lastReport.skippedCount > 0 && (
-                  <> · {lastReport.skippedCount} bỏ qua (thiếu email)</>
-                )}
               </span>
             </div>
             {failedIdsFromLastRun.length > 0 && (
@@ -411,165 +441,194 @@ export function EmailAlertModal({
         )}
 
         <div className="email-modal-body">
-          {/* LEFT COLUMN: Recipients */}
+          {/* LEFT COLUMN: Clean 2-tab separation */}
           <aside className="email-recipients-pane">
             <div className="email-pane-header">
-              <div className="email-filter-tabs">
-                {[
-                  { id: "all" as const, label: `Tất cả (${items.length})` },
-                  {
-                    id: "unsent" as const,
-                    label: `Chưa gửi (${items.filter((i) => i.email && emailLogs?.latestByStudent?.[i.student.id]?.status !== "sent").length})`,
-                  },
-                  { id: "sent" as const, label: `Đã gửi (${sentBeforeCount})` },
-                  ...(missingCount > 0
-                    ? [
-                        {
-                          id: "missing" as const,
-                          label: `Thiếu mail (${missingCount})`,
-                        },
-                      ]
-                    : []),
-                ].map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    className={filterMode === f.id ? "active" : ""}
-                    onClick={() => setFilterMode(f.id)}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              <div className="email-two-tabs" role="tablist">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listTab === "has_email"}
+                  className={listTab === "has_email" ? "active" : ""}
+                  onClick={() => setListTab("has_email")}
+                >
+                  <Mail size={13} />
+                  Có Email <span>{withEmail.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={listTab === "no_email"}
+                  className={listTab === "no_email" ? "active warn" : ""}
+                  onClick={() => setListTab("no_email")}
+                >
+                  <UserPlus size={13} />
+                  Chưa có Email <span>{withoutEmail.length}</span>
+                </button>
               </div>
-              <div className="email-select-bar">
-                <span>
-                  Đã chọn <strong>{sendableSelectedIds.length}</strong> người
-                  nhận
-                </span>
-                <div>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={selectAllVisible}
-                  >
-                    Chọn tất cả
-                  </button>
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => setSelectedIds(new Set())}
-                  >
-                    Bỏ chọn
-                  </button>
+
+              {listTab === "has_email" && withEmail.length > 0 && (
+                <div className="email-select-bar">
+                  <span>
+                    Đã tick <strong>{sendableSelectedIds.length}</strong>/
+                    {withEmail.length}
+                  </span>
+                  <div>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() =>
+                        setSelectedIds(
+                          new Set(withEmail.map((i) => i.student.id)),
+                        )
+                      }
+                    >
+                      Chọn tất cả
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setSelectedIds(new Set())}
+                    >
+                      Bỏ chọn
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <div className="email-recipients-list">
-              {filteredItems.length === 0 && (
-                <div className="email-empty-list">
-                  Không có học sinh nào trong nhóm lọc này.
-                </div>
-              )}
-              {filteredItems.map((item) => {
-                const s = item.student;
-                const checked = selectedIds.has(s.id);
-                const isFocused = focusedItem?.student.id === s.id;
-                const log = emailLogs?.latestByStudent?.[s.id];
-                const attempts = emailLogs?.attemptsByStudent?.[s.id] ?? 0;
-                const lastRunRes = lastReport?.results.find(
-                  (r) => r.studentId === s.id,
-                );
-                return (
-                  <div
-                    key={s.id}
-                    className={`email-recipient-card ${isFocused ? "focused" : ""} ${!item.email ? "no-email" : ""}`}
-                    onClick={() => setFocusedId(s.id)}
-                  >
-                    <div className="email-recipient-top">
-                      <label
-                        className="email-check-wrap"
-                        onClick={(e) => e.stopPropagation()}
+              {listTab === "has_email" ? (
+                withEmail.length === 0 ? (
+                  <div className="email-empty-list">
+                    Chưa có học sinh nào có email. Hãy chuyển sang mục{" "}
+                    <strong>Chưa có Email ({withoutEmail.length})</strong> để nhập
+                    nhanh — lưu xong sẽ tự chuyển qua đây.
+                  </div>
+                ) : (
+                  withEmail.map((item) => {
+                    const s = item.student;
+                    const checked = selectedIds.has(s.id);
+                    const isFocused = focusedItem?.student.id === s.id;
+                    const log = emailLogs?.latestByStudent?.[s.id];
+                    const attempts = emailLogs?.attemptsByStudent?.[s.id] ?? 0;
+                    const lastRunRes = lastReport?.results.find(
+                      (r) => r.studentId === s.id,
+                    );
+                    return (
+                      <div
+                        key={s.id}
+                        className={`email-recipient-card ${isFocused ? "focused" : ""}`}
+                        onClick={() => setFocusedId(s.id)}
                       >
-                        <input
-                          type="checkbox"
-                          disabled={!item.email}
-                          checked={Boolean(item.email) && checked}
-                          onChange={() => toggleStudent(s.id)}
-                        />
-                        <span className="email-recipient-name">
+                        <div className="email-recipient-top">
+                          <label
+                            className="email-check-wrap"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleStudent(s.id)}
+                            />
+                            <span className="email-recipient-name">
+                              {s.name || s.externalId}
+                            </span>
+                          </label>
+                          <span className="email-score-badge">
+                            {item.lowColumns.length} cột &lt; 5
+                          </span>
+                        </div>
+
+                        <div className="email-recipient-sub">
+                          <span>{s.externalId}</span>
+                          <span className="email-addr">{item.email}</span>
+                        </div>
+
+                        <div className="email-low-col-tags">
+                          {item.lowColumns.map((lc) => (
+                            <span key={lc.key}>
+                              {lc.shortLabel}: {lc.score.toLocaleString("vi-VN")}đ
+                            </span>
+                          ))}
+                        </div>
+
+                        <div className="email-recipient-footer">
+                          {lastRunRes?.status === "failed" ? (
+                            <span
+                              className="email-log-pill failed"
+                              title={lastRunRes.error}
+                            >
+                              Lỗi: {lastRunRes.error}
+                            </span>
+                          ) : log?.status === "sent" ? (
+                            <span className="email-log-pill sent">
+                              <CheckCircle2 size={11} />
+                              Đã gửi {attempts > 1 ? `(lần ${attempts})` : ""} ·{" "}
+                              {formatSentTime(log.sentAt)}
+                            </span>
+                          ) : log?.status === "failed" ? (
+                            <span
+                              className="email-log-pill failed"
+                              title={log.errorMessage}
+                            >
+                              Gửi lỗi trước đó
+                            </span>
+                          ) : (
+                            <span className="email-log-pill idle">Chưa gửi</span>
+                          )}
+
+                          {log?.status === "sent" && (
+                            <button
+                              type="button"
+                              className="email-inline-resend"
+                              disabled={!user.hasSmtpConfig || sendMutation.isPending}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sendMutation.mutate([s.id]);
+                              }}
+                            >
+                              <RotateCcw size={11} /> Gửi lại
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })
+                )
+              ) : withoutEmail.length === 0 ? (
+                <div className="email-empty-list">
+                  Tất cả học sinh dưới 5 điểm đã có địa chỉ email!
+                </div>
+              ) : (
+                withoutEmail.map((item) => {
+                  const s = item.student;
+                  const isFocused = focusedItem?.student.id === s.id;
+                  const isSaving = savingStudentId === s.id;
+                  return (
+                    <div
+                      key={s.id}
+                      className={`email-recipient-card no-email ${isFocused ? "focused" : ""}`}
+                      onClick={() => setFocusedId(s.id)}
+                    >
+                      <div className="email-recipient-top">
+                        <strong className="email-recipient-name">
                           {s.name || s.externalId}
+                        </strong>
+                        <span className="email-score-badge">
+                          {item.lowColumns.length} cột &lt; 5
                         </span>
-                      </label>
-                      <span className="email-score-badge">
-                        {item.score.toLocaleString("vi-VN")} đ
-                      </span>
-                    </div>
-
-                    <div className="email-recipient-sub">
-                      <span>{s.externalId}</span>
-                      {item.email ? (
-                        <span className="email-addr">{item.email}</span>
-                      ) : (
-                        <span className="email-missing-tag">Chưa có email</span>
-                      )}
-                    </div>
-
-                    <div className="email-recipient-footer">
-                      {lastRunRes?.status === "failed" ? (
-                        <span
-                          className="email-log-pill failed"
-                          title={lastRunRes.error}
-                        >
-                          Lỗi: {lastRunRes.error}
-                        </span>
-                      ) : log?.status === "sent" ? (
-                        <span className="email-log-pill sent">
-                          <CheckCircle2 size={11} />
-                          Đã gửi {attempts > 1 ? `(lần ${attempts})` : ""} ·{" "}
-                          {formatSentTime(log.sentAt)}
-                        </span>
-                      ) : log?.status === "failed" ? (
-                        <span
-                          className="email-log-pill failed"
-                          title={log.errorMessage}
-                        >
-                          Gửi lỗi trước đó
-                        </span>
-                      ) : (
-                        <span className="email-log-pill idle">Chưa gửi</span>
-                      )}
-
-                      {!item.email && editingEmailFor !== s.id && (
-                        <button
-                          type="button"
-                          className="email-inline-add"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setEditingEmailFor(s.id);
-                          }}
-                        >
-                          + Thêm email
-                        </button>
-                      )}
-                      {item.email && log?.status === "sent" && (
-                        <button
-                          type="button"
-                          className="email-inline-resend"
-                          disabled={!user.hasSmtpConfig || sendMutation.isPending}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            sendMutation.mutate([s.id]);
-                          }}
-                        >
-                          <RotateCcw size={11} /> Gửi lại
-                        </button>
-                      )}
-                    </div>
-
-                    {editingEmailFor === s.id && (
+                      </div>
+                      <div className="email-recipient-sub no-pad">
+                        <span>{s.externalId}</span>
+                        {item.lowColumns.map((lc) => (
+                          <span key={lc.key} className="email-mini-red">
+                            {lc.shortLabel}: {lc.score.toLocaleString("vi-VN")}đ
+                          </span>
+                        ))}
+                      </div>
                       <form
-                        className="email-inline-form"
+                        className="email-inline-form no-pad"
                         onClick={(e) => e.stopPropagation()}
                         onSubmit={(e) => void saveInlineEmail(e, item)}
                       >
@@ -577,28 +636,21 @@ export function EmailAlertModal({
                           name="email"
                           type="email"
                           required
-                          autoFocus
-                          placeholder="phuhuynh@gmail.com"
+                          placeholder="Nhập email để chuyển sang gửi…"
+                          disabled={isSaving}
                         />
                         <button
                           type="submit"
                           className="button primary small"
-                          disabled={savingEmail}
+                          disabled={isSaving}
                         >
-                          Lưu
-                        </button>
-                        <button
-                          type="button"
-                          className="button secondary small"
-                          onClick={() => setEditingEmailFor("")}
-                        >
-                          Hủy
+                          {isSaving ? "…" : "Lưu"}
                         </button>
                       </form>
-                    )}
-                  </div>
-                );
-              })}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </aside>
 
@@ -629,7 +681,8 @@ export function EmailAlertModal({
               </div>
               {preview && (
                 <span className="email-previewing-who">
-                  Đang xem: <strong>{preview.student.name || preview.student.externalId}</strong>
+                  Đang xem:{" "}
+                  <strong>{preview.student.name || preview.student.externalId}</strong>
                 </span>
               )}
             </div>
@@ -660,8 +713,7 @@ export function EmailAlertModal({
                     ["{ma_hoc_sinh}", "Mã HS"],
                     ["{lop}", "Lớp"],
                     ["{mon_hoc}", "Môn học"],
-                    ["{cot_diem}", "Cột điểm"],
-                    ["{diem}", "Điểm số"],
+                    ["{cac_cot_duoi_5}", "Các cột < 5"],
                   ].map(([token, label]) => (
                     <button
                       key={token}
@@ -675,9 +727,7 @@ export function EmailAlertModal({
                     type="button"
                     className="reset-chip"
                     onClick={() => {
-                      setSubject(
-                        `[Thông báo học tập] Kết quả ${column.fullLabel} - ${cls.name} · {ten_hoc_sinh}`,
-                      );
+                      setSubject(defaultSubj);
                       setMessage(DEFAULT_MESSAGE);
                     }}
                   >
@@ -692,7 +742,8 @@ export function EmailAlertModal({
                     <div>
                       <span>Người nhận:</span>{" "}
                       <strong>
-                        {preview.email || "Chưa có email (hãy bổ sung ở cột trái)"}
+                        {preview.email ||
+                          "Chưa có email (nhập ở tab Chưa có Email bên trái)"}
                       </strong>
                     </div>
                     <div>
@@ -710,7 +761,7 @@ export function EmailAlertModal({
                       <h3>Phiếu báo điểm cá nhân</h3>
                       <p>
                         {cls.name}
-                        {cls.subject ? ` · Môn ${cls.subject}` : ""}
+                        {subjText ? ` · Môn ${subjText}` : ""}
                         {cls.term ? ` · ${cls.term}` : ""}
                       </p>
                     </div>
@@ -750,8 +801,7 @@ export function EmailAlertModal({
                           <div className="email-low-pills">
                             {preview.lowCols.map((c) => (
                               <span key={c.key}>
-                                {c.label}:{" "}
-                                {c.numeric!.toLocaleString("vi-VN")} điểm
+                                {c.label}: {c.numeric!.toLocaleString("vi-VN")} điểm
                               </span>
                             ))}
                           </div>
@@ -777,8 +827,7 @@ export function EmailAlertModal({
                                 r.numeric !== null &&
                                 r.numeric >= 5 &&
                                 r.numeric < 8;
-                              const isHigh =
-                                r.numeric !== null && r.numeric >= 8;
+                              const isHigh = r.numeric !== null && r.numeric >= 8;
                               return (
                                 <tr
                                   key={r.key}
@@ -830,7 +879,7 @@ export function EmailAlertModal({
                     <FileSpreadsheet size={18} />
                   </div>
                   <div className="email-excel-meta">
-                    <strong>Đính kèm file Excel điểm cá nhân (.xlsx)</strong>
+                    <strong>Đính kèm file Excel toàn bộ bảng điểm (.xlsx)</strong>
                     <span>{preview.filename}</span>
                   </div>
                 </label>
@@ -850,7 +899,7 @@ export function EmailAlertModal({
         <div className="email-modal-footer">
           <div className="email-footer-hint">
             {attachExcel
-              ? "Mỗi học sinh sẽ nhận 1 email kèm tệp Excel bảng điểm riêng của mình."
+              ? "Mỗi học sinh nhận 1 email kèm file Excel toàn bộ bảng điểm cá nhân."
               : "Chỉ gửi nội dung bảng điểm HTML (không đính kèm tệp Excel)."}
           </div>
           <div className="email-footer-actions">
@@ -890,4 +939,3 @@ export function EmailAlertModal({
     </div>
   );
 }
-

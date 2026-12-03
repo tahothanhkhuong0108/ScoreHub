@@ -72,8 +72,8 @@ test("mailer renders responsive HTML alert email and normalizes Google App Passw
     attachExcel: true,
   });
   assert.match(renderedMessage, /Nguyễn Hà Khánh An/);
-  assert.match(renderedMessage, /Điểm giữa kỳ/);
-  assert.match(renderedMessage, /3,5/);
+  assert.match(renderedMessage, /Điểm giữa kỳ \(3,5\)/);
+  assert.doesNotMatch(renderedMessage, /lớp Lớp/);
   assert.match(html, /#dc4059/);
   assert.match(html, /Bang_diem_4861145291_nguyen_ha_khanh_an\.xlsx/);
 });

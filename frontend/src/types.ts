@@ -8,6 +8,7 @@ export type User = {
   hasGeminiKey: boolean;
   smtpEmail?: string;
   smtpSenderName?: string;
+  smtpAutoSend?: boolean;
   hasSmtpConfig?: boolean;
 };
 
@@ -172,16 +173,6 @@ export type ColumnSuggestion = {
   gridIndex: number;
   suggestedLabel: string;
 };
-export type ClassVersionSummary = {
-  id: string;
-  versionNumber: number;
-  label: string;
-  source: string;
-  studentCount: number;
-  pageCount: number;
-  createdAt: string;
-  updatedAt: string;
-};
 export type ClassDetail = {
   archived: boolean;
   id: string;
@@ -190,7 +181,8 @@ export type ClassDetail = {
   term: string;
   description: string;
   dueDate?: string | null;
-  activeVersionId?: string | null;
+  finalizedAt?: string | null;
+  dirtySinceFinalize?: boolean;
   identifierLabel?: string;
   identifierColumn: number;
   sheetName: string | null;

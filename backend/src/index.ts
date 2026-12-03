@@ -16,7 +16,6 @@ import {
   ActivityModel,
   AssetModel,
   ClassModel,
-  ClassVersionModel,
   EmailLogModel,
   ImportBatchModel,
   JobModel,
@@ -79,11 +78,6 @@ import {
   type StudentReportInput,
 } from "./mailer";
 export { setSmtpTransporterFactory };
-import {
-  listClassVersions,
-  restoreClassVersion,
-  syncActiveVersion,
-} from "./versions";
 import { worker } from "./worker-client";
 import { drainQueue, recoverQueue, queueState } from "./queue";
 import { readGradeWithGemini, ProviderError } from "./gemini";
@@ -639,7 +633,12 @@ app.post(
         columnsJson: JSON.stringify(resolvedCols),
       }),
     );
-    if (cls) await syncActiveVersion(req.ownerKey, cls.id);
+    if (cls) {
+      await ClassModel.updateOne(
+        { _id: cls.id, finalizedAt: { $ne: null } },
+        { $set: { dirtySinceFinalize: true } },
+      );
+    }
     res.status(201).json(cls);
   }),
 );
@@ -849,7 +848,10 @@ app.post(
         })),
       );
     }
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.status(201).json(student);
   }),
 );
@@ -877,7 +879,10 @@ app.delete(
       ]);
     }
     await StudentModel.deleteOne({ _id: student.id });
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true });
   }),
 );
@@ -908,7 +913,10 @@ app.patch(
       { _id: student.id },
       { $set: { extraFields: nextExtra } },
     );
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true });
   }),
 );
@@ -984,7 +992,10 @@ app.patch(
         { $set: { expectedValue: raw, finalGrade: raw, pendingVerification: false } },
       );
     }
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true, value: raw });
   }),
 );
@@ -1062,7 +1073,10 @@ app.patch(
       { _id: student._id },
       { $set: { ocrMeta } },
     );
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true });
   }),
 );
@@ -1177,7 +1191,10 @@ app.patch(
     }
 
     await StudentModel.updateOne({ _id: student._id }, { $set: setObj });
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true, value: val });
   }),
 );
@@ -1263,7 +1280,10 @@ app.post(
     if (metaOps.length) await StudentModel.bulkWrite(metaOps);
     const totalConfirmed = cellOps.length + metaConfirmed;
     if (totalConfirmed) {
-      await syncActiveVersion(req.ownerKey, cls.id);
+      await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
       await ActivityModel.create({
         ownerId: req.ownerKey,
         classId: cls.id,
@@ -1499,7 +1519,10 @@ app.post(
       await ObservationModel.deleteOne({ _id: obs.id });
       addedRows++;
     }
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     if (addedRows > 0 || addedCols > 0) {
       await ActivityModel.create({
         ownerId: req.ownerKey,
@@ -1619,7 +1642,10 @@ app.post(
       }
     }
     await ObservationModel.deleteOne({ _id: obs.id });
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     await ActivityModel.create({
       ownerId: req.ownerKey,
       classId: cls.id,
@@ -1729,40 +1755,16 @@ app.post(
         );
       }
     }
-    await syncActiveVersion(req.ownerKey, cls.id);
+    await ClassModel.updateOne(
+      { _id: cls.id, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     await ActivityModel.create({
       ownerId: req.ownerKey,
       classId: cls.id,
       text: `Đã bổ sung cột điểm "${newCol.label}".`,
     });
     res.status(201).json(newCol);
-  }),
-);
-
-app.get(
-  "/api/classes/:id/versions",
-  route(async (req, res) => {
-    const data = await listClassVersions(req.ownerKey, req.params.id);
-    if (!data) throw new HttpError(404, "Không tìm thấy lớp.");
-    res.json(data);
-  }),
-);
-
-app.post(
-  "/api/classes/:id/versions/:versionId/restore",
-  route(async (req, res) => {
-    const restored = await restoreClassVersion(
-      req.ownerKey,
-      req.params.id,
-      req.params.versionId,
-    );
-    if (!restored) throw new HttpError(404, "Không tìm thấy phiên bản.");
-    await ActivityModel.create({
-      ownerId: req.ownerKey,
-      classId: req.params.id,
-      text: `Đã khôi phục ${restored.label}.`,
-    });
-    res.json({ ok: true, activeVersionId: restored.id });
   }),
 );
 
@@ -1817,7 +1819,6 @@ app.patch(
             { upsert: true },
           );
     }
-    await syncActiveVersion(req.ownerKey, req.params.id);
     res.json({ ok: true });
   }),
 );
@@ -1849,7 +1850,7 @@ app.delete(
       ScoreCellModel.deleteMany({ classId: cls.id }),
       StudentModel.deleteMany({ classId: cls.id }),
       PageModel.deleteMany({ classId: cls.id }),
-      ClassVersionModel.deleteMany({ classId: cls.id }),
+      EmailLogModel.deleteMany({ classId: cls.id }),
       JobModel.deleteMany({ classId: cls.id }),
       ActivityModel.deleteMany({ classId: cls.id }),
     ]);
@@ -2403,7 +2404,10 @@ app.patch(
     };
     if (Object.keys(pageUpdates).length)
       await PageModel.updateOne({ _id: page.id }, { $set: pageUpdates });
-    await syncActiveVersion(req.ownerKey, page.classId);
+    await ClassModel.updateOne(
+      { _id: page.classId, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true });
   }),
 );
@@ -2578,7 +2582,10 @@ app.post(
       classId: cell.student.classId,
       text: `Đã kiểm duyệt ${cell.student.externalId} · ${cell.student.class.name}.`,
     });
-    await syncActiveVersion(req.ownerKey, cell.student.classId);
+    await ClassModel.updateOne(
+      { _id: cell.student.classId, finalizedAt: { $ne: null } },
+      { $set: { dirtySinceFinalize: true } },
+    );
     res.json({ ok: true });
   }),
 );
@@ -2979,6 +2986,206 @@ app.get(
   }),
 );
 
+async function deliverClassLowScoreEmails(params: {
+  ownerKey: string;
+  user: UserDoc;
+  cls: NonNullable<Awaited<ReturnType<typeof classResults>>>;
+  studentIds: string[];
+  columnKey?: string;
+  subject?: string;
+  message?: string;
+  attachExcel?: boolean;
+}) {
+  const { ownerKey, user, cls, studentIds } = params;
+  const classMeta = buildClassReportMeta(cls);
+  const focusCol = params.columnKey
+    ? cls.columns.find((c) => c.key === params.columnKey)
+    : undefined;
+  const focusColLabel = focusCol ? friendlyColumnLabel(focusCol.label) : "";
+  const attachExcel = params.attachExcel !== false;
+  const messageTemplate = params.message?.trim() || defaultAlertMessage();
+
+  const smtpEmail = user.smtpEmail!.trim();
+  const smtpPass = decryptSecret(user.smtpAppPassword!);
+  const senderName =
+    user.smtpSenderName?.trim() || user.name || "Giáo viên ScoreHub";
+
+  const transporter = getTransporter({
+    email: smtpEmail,
+    appPassword: smtpPass,
+    senderName,
+  });
+
+  const uniqueIds = [...new Set(studentIds)];
+  const results: Array<{
+    studentId: string;
+    studentName: string;
+    externalId: string;
+    toEmail: string;
+    status: "sent" | "failed" | "skipped";
+    error?: string;
+    attemptCount?: number;
+    sentAt?: string;
+  }> = [];
+
+  let sentCount = 0;
+  let failedCount = 0;
+  let skippedCount = 0;
+
+  try {
+    for (const sid of uniqueIds) {
+      const student = cls.students.find((s) => s.id === sid);
+      if (!student) {
+        skippedCount++;
+        results.push({
+          studentId: sid,
+          studentName: "",
+          externalId: "",
+          toEmail: "",
+          status: "skipped",
+          error: "Không tìm thấy học sinh trong lớp.",
+        });
+        continue;
+      }
+      const report = buildStudentReportInput(cls, student);
+      const toEmail = report.email;
+      if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+        skippedCount++;
+        results.push({
+          studentId: student.id,
+          studentName: student.name || student.externalId,
+          externalId: student.externalId,
+          toEmail,
+          status: "skipped",
+          error: "Học sinh chưa có địa chỉ email hợp lệ.",
+        });
+        continue;
+      }
+
+      const prevAttempts = await EmailLogModel.countDocuments({
+        ownerId: ownerKey,
+        classId: cls.id,
+        studentId: student.id,
+      });
+      const attemptCount = prevAttempts + 1;
+
+      const focusScoreObj = focusCol
+        ? report.scores.find((s) => s.columnKey === focusCol.key)
+        : report.scores.find((s) => s.numeric !== null && s.numeric < 5);
+
+      const { html, renderedMessage, vars } = buildAlertEmailHtml(
+        classMeta,
+        report,
+        {
+          message: messageTemplate,
+          senderName,
+          focusColumnKey: focusCol?.key,
+          attachExcel,
+        },
+      );
+      const subject = params.subject?.trim()
+        ? interpolateTemplate(params.subject.trim(), vars)
+        : defaultAlertSubject(classMeta, report, focusColLabel);
+
+      const attachments = attachExcel
+        ? [
+            {
+              filename: safeAttachmentFilename(report),
+              content: await buildStudentExcelBuffer(
+                classMeta,
+                report,
+                renderedMessage,
+              ),
+              contentType:
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            },
+          ]
+        : [];
+
+      const now = new Date();
+      try {
+        const info = await transporter.sendMail({
+          from: `"${senderName.replace(/"/g, "")}" <${smtpEmail}>`,
+          to: toEmail,
+          subject,
+          text: renderedMessage,
+          html,
+          attachments,
+        });
+        await EmailLogModel.create({
+          ownerId: ownerKey,
+          classId: cls.id,
+          studentId: student.id,
+          columnKey: focusCol?.key || "all",
+          columnLabel: focusColLabel,
+          triggerScore: focusScoreObj?.numeric ?? null,
+          toEmail,
+          subject,
+          status: "sent",
+          errorMessage: "",
+          messageId: String(info?.messageId || ""),
+          attemptCount,
+          attachExcel,
+          sentByUserId: user.id,
+          sentAt: now,
+        });
+        sentCount++;
+        results.push({
+          studentId: student.id,
+          studentName: student.name || student.externalId,
+          externalId: student.externalId,
+          toEmail,
+          status: "sent",
+          attemptCount,
+          sentAt: now.toISOString(),
+        });
+      } catch (err) {
+        const errMsg = formatSmtpError(err);
+        await EmailLogModel.create({
+          ownerId: ownerKey,
+          classId: cls.id,
+          studentId: student.id,
+          columnKey: focusCol?.key || "all",
+          columnLabel: focusColLabel,
+          triggerScore: focusScoreObj?.numeric ?? null,
+          toEmail,
+          subject,
+          status: "failed",
+          errorMessage: errMsg,
+          messageId: "",
+          attemptCount,
+          attachExcel,
+          sentByUserId: user.id,
+          sentAt: now,
+        });
+        failedCount++;
+        results.push({
+          studentId: student.id,
+          studentName: student.name || student.externalId,
+          externalId: student.externalId,
+          toEmail,
+          status: "failed",
+          error: errMsg,
+          attemptCount,
+          sentAt: now.toISOString(),
+        });
+      }
+    }
+  } finally {
+    if (typeof transporter.close === "function") transporter.close();
+  }
+
+  if (sentCount > 0) {
+    await ActivityModel.create({
+      ownerId: ownerKey,
+      classId: cls.id,
+      text: `Đã gửi email bảng điểm (< 5đ) cho ${sentCount} học sinh${focusColLabel ? ` (${focusColLabel})` : ""}.`,
+    }).catch(() => {});
+  }
+
+  return { sentCount, failedCount, skippedCount, results };
+}
+
 app.post(
   "/api/classes/:id/send-low-score-emails",
   route(async (req, res) => {
@@ -2994,7 +3201,7 @@ app.post(
 
     check(
       req.user.smtpEmail && req.user.smtpAppPassword,
-      "Chưa cấu hình Google SMTP. Vào Cài đặt → Email & SMTP để nhập Gmail và Google App Password.",
+      "Chưa cấu hình Google SMTP. Vào Cài đặt → Email & Google SMTP để nhập Gmail và Google App Password.",
     );
 
     const cls = await classResults(
@@ -3004,198 +3211,146 @@ app.post(
     );
     if (!cls) throw new HttpError(404, "Không tìm thấy lớp.");
 
-    const classMeta = buildClassReportMeta(cls);
-    const focusCol = body.columnKey
-      ? cls.columns.find((c) => c.key === body.columnKey)
-      : undefined;
-    const focusColLabel = focusCol ? friendlyColumnLabel(focusCol.label) : "";
-    const attachExcel = body.attachExcel !== false;
-    const messageTemplate = body.message?.trim() || defaultAlertMessage();
-
-    const smtpEmail = req.user.smtpEmail!.trim();
-    const smtpPass = decryptSecret(req.user.smtpAppPassword!);
-    const senderName =
-      req.user.smtpSenderName?.trim() || req.user.name || "Giáo viên ScoreHub";
-
-    const transporter = getTransporter({
-      email: smtpEmail,
-      appPassword: smtpPass,
-      senderName,
+    const summary = await deliverClassLowScoreEmails({
+      ownerKey: req.ownerKey,
+      user: req.user,
+      cls,
+      studentIds: body.studentIds,
+      columnKey: body.columnKey,
+      subject: body.subject,
+      message: body.message,
+      attachExcel: body.attachExcel,
     });
+    res.json(summary);
+  }),
+);
 
-    const uniqueIds = [...new Set(body.studentIds)];
-    const results: Array<{
-      studentId: string;
-      studentName: string;
-      externalId: string;
-      toEmail: string;
-      status: "sent" | "failed" | "skipped";
-      error?: string;
-      attemptCount?: number;
-      sentAt?: string;
-    }> = [];
+app.post(
+  "/api/classes/:id/finalize",
+  route(async (req, res) => {
+    const body = z
+      .object({
+        autoSend: z.boolean().optional(),
+        resendAlreadySent: z.boolean().optional(),
+      })
+      .parse(req.body ?? {});
 
-    let sentCount = 0;
-    let failedCount = 0;
-    let skippedCount = 0;
+    const cls = await classResults(
+      req.ownerKey,
+      req.params.id,
+      req.user.threshold,
+    );
+    if (!cls) throw new HttpError(404, "Không tìm thấy lớp.");
 
-    try {
-      for (const sid of uniqueIds) {
-        const student = cls.students.find((s) => s.id === sid);
-        if (!student) {
-          skippedCount++;
-          results.push({
-            studentId: sid,
-            studentName: "",
-            externalId: "",
-            toEmail: "",
-            status: "skipped",
-            error: "Không tìm thấy học sinh trong lớp.",
-          });
-          continue;
-        }
-        const report = buildStudentReportInput(cls, student);
-        const toEmail = report.email;
-        if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
-          skippedCount++;
-          results.push({
-            studentId: student.id,
-            studentName: student.name || student.externalId,
-            externalId: student.externalId,
-            toEmail,
-            status: "skipped",
-            error: "Học sinh chưa có địa chỉ email hợp lệ.",
-          });
-          continue;
-        }
+    const now = new Date();
+    await ClassModel.updateOne(
+      { _id: cls.id },
+      {
+        $set: {
+          finalizedAt: now,
+          finalizedByUserId: req.user.id,
+          dirtySinceFinalize: false,
+        },
+      },
+    );
 
-        const prevAttempts = await EmailLogModel.countDocuments({
-          ownerId: req.ownerKey,
-          classId: cls.id,
-          studentId: student.id,
-        });
-        const attemptCount = prevAttempts + 1;
+    await ActivityModel.create({
+      ownerId: req.ownerKey,
+      classId: cls.id,
+      text: `Đã xác nhận lưu bảng điểm cuối lớp ${cls.name}.`,
+    }).catch(() => {});
 
-        const focusScoreObj = focusCol
-          ? report.scores.find((s) => s.columnKey === focusCol.key)
-          : report.scores.find((s) => s.numeric !== null && s.numeric < 5);
+    // Collect all students with at least one score < 5 across the whole gradebook
+    const lowStudents = cls.students.filter((s) =>
+      s.cells.some((c) => {
+        const num = parseNumericScore(c.finalGrade ?? c.expectedValue);
+        return num !== null && num < 5;
+      }),
+    );
+    const lowWithEmail = lowStudents.filter((s) =>
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(extractStudentEmail(s.extraFields)),
+    );
+    const lowMissingEmailCount = lowStudents.length - lowWithEmail.length;
 
-        const { html, renderedMessage, vars } = buildAlertEmailHtml(
-          classMeta,
-          report,
-          {
-            message: messageTemplate,
-            senderName,
-            focusColumnKey: focusCol?.key,
-            attachExcel,
-          },
-        );
-        const subject = body.subject?.trim()
-          ? interpolateTemplate(body.subject.trim(), vars)
-          : defaultAlertSubject(classMeta, report, focusColLabel);
+    const shouldAutoSend =
+      body.autoSend !== undefined ? body.autoSend : Boolean(req.user.smtpAutoSend);
+    const hasSmtp = Boolean(req.user.smtpEmail && req.user.smtpAppPassword);
 
-        const attachments = attachExcel
-          ? [
-              {
-                filename: safeAttachmentFilename(report),
-                content: await buildStudentExcelBuffer(
-                  classMeta,
-                  report,
-                  renderedMessage,
-                ),
-                contentType:
-                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-              },
-            ]
-          : [];
+    let emailSummary: {
+      triggered: boolean;
+      reason?: string;
+      sentCount: number;
+      failedCount: number;
+      skippedCount: number;
+      alreadySentCount: number;
+      results: Array<{
+        studentId: string;
+        studentName: string;
+        externalId: string;
+        toEmail: string;
+        status: "sent" | "failed" | "skipped";
+        error?: string;
+        attemptCount?: number;
+        sentAt?: string;
+      }>;
+    } = {
+      triggered: false,
+      sentCount: 0,
+      failedCount: 0,
+      skippedCount: lowMissingEmailCount,
+      alreadySentCount: 0,
+      results: [],
+    };
 
-        const now = new Date();
-        try {
-          const info = await transporter.sendMail({
-            from: `"${senderName.replace(/"/g, "")}" <${smtpEmail}>`,
-            to: toEmail,
-            subject,
-            text: renderedMessage,
-            html,
-            attachments,
-          });
-          await EmailLogModel.create({
+    if (shouldAutoSend) {
+      if (!hasSmtp) {
+        emailSummary.reason = "Chưa cấu hình Google SMTP trong Cài đặt.";
+      } else if (lowWithEmail.length > 0) {
+        let targetStudents = lowWithEmail;
+        let alreadySentCount = 0;
+        if (!body.resendAlreadySent) {
+          const sentLogs = await EmailLogModel.find({
             ownerId: req.ownerKey,
             classId: cls.id,
-            studentId: student.id,
-            columnKey: focusCol?.key || "all",
-            columnLabel: focusColLabel,
-            triggerScore: focusScoreObj?.numeric ?? null,
-            toEmail,
-            subject,
             status: "sent",
-            errorMessage: "",
-            messageId: String(info?.messageId || ""),
-            attemptCount,
-            attachExcel,
-            sentByUserId: req.user.id,
-            sentAt: now,
+            studentId: { $in: lowWithEmail.map((s) => s.id) },
+          })
+            .select("studentId")
+            .lean();
+          const sentSet = new Set(sentLogs.map((l: any) => l.studentId));
+          targetStudents = lowWithEmail.filter((s) => !sentSet.has(s.id));
+          alreadySentCount = lowWithEmail.length - targetStudents.length;
+        }
+        emailSummary.alreadySentCount = alreadySentCount;
+        if (targetStudents.length > 0) {
+          const delivered = await deliverClassLowScoreEmails({
+            ownerKey: req.ownerKey,
+            user: req.user,
+            cls,
+            studentIds: targetStudents.map((s) => s.id),
+            attachExcel: true,
           });
-          sentCount++;
-          results.push({
-            studentId: student.id,
-            studentName: student.name || student.externalId,
-            externalId: student.externalId,
-            toEmail,
-            status: "sent",
-            attemptCount,
-            sentAt: now.toISOString(),
-          });
-        } catch (err) {
-          const errMsg = formatSmtpError(err);
-          await EmailLogModel.create({
-            ownerId: req.ownerKey,
-            classId: cls.id,
-            studentId: student.id,
-            columnKey: focusCol?.key || "all",
-            columnLabel: focusColLabel,
-            triggerScore: focusScoreObj?.numeric ?? null,
-            toEmail,
-            subject,
-            status: "failed",
-            errorMessage: errMsg,
-            messageId: "",
-            attemptCount,
-            attachExcel,
-            sentByUserId: req.user.id,
-            sentAt: now,
-          });
-          failedCount++;
-          results.push({
-            studentId: student.id,
-            studentName: student.name || student.externalId,
-            externalId: student.externalId,
-            toEmail,
-            status: "failed",
-            error: errMsg,
-            attemptCount,
-            sentAt: now.toISOString(),
-          });
+          emailSummary = {
+            triggered: true,
+            sentCount: delivered.sentCount,
+            failedCount: delivered.failedCount,
+            skippedCount: delivered.skippedCount + lowMissingEmailCount,
+            alreadySentCount,
+            results: delivered.results,
+          };
+        } else {
+          emailSummary.reason =
+            "Tất cả học sinh dưới 5 điểm có email đã được gửi trước đó.";
         }
       }
-    } finally {
-      if (typeof transporter.close === "function") transporter.close();
-    }
-
-    if (sentCount > 0) {
-      await ActivityModel.create({
-        ownerId: req.ownerKey,
-        classId: cls.id,
-        type: "email_alert",
-        message: `Đã gửi email cảnh báo điểm < 5 cho ${sentCount} học sinh${focusColLabel ? ` (${focusColLabel})` : ""}.`,
-      }).catch(() => {});
     }
 
     res.json({
-      sentCount,
-      failedCount,
-      skippedCount,
-      results,
+      finalizedAt: now.toISOString(),
+      lowScoreCount: lowStudents.length,
+      lowWithEmailCount: lowWithEmail.length,
+      lowMissingEmailCount,
+      emailSummary,
     });
   }),
 );
@@ -3230,6 +3385,7 @@ app.patch(
         smtpEmail: z.string().trim().max(200).optional(),
         smtpAppPassword: z.string().max(200).optional(),
         smtpSenderName: z.string().trim().max(120).optional(),
+        smtpAutoSend: z.boolean().optional(),
         clearSmtp: z.boolean().optional(),
         currentPassword: z.string().max(256).optional(),
         newPassword: z.string().min(1).max(256).optional(),
@@ -3249,6 +3405,7 @@ app.patch(
       smtpSet.smtpEmail = null;
       smtpSet.smtpAppPassword = null;
       smtpSet.smtpSenderName = null;
+      smtpSet.smtpAutoSend = false;
     } else {
       if (body.smtpEmail !== undefined) {
         smtpSet.smtpEmail = body.smtpEmail || null;
@@ -3259,6 +3416,9 @@ app.patch(
       }
       if (body.smtpSenderName !== undefined) {
         smtpSet.smtpSenderName = body.smtpSenderName || null;
+      }
+      if (body.smtpAutoSend !== undefined) {
+        smtpSet.smtpAutoSend = body.smtpAutoSend;
       }
     }
     const updated = await UserModel.findOneAndUpdate(

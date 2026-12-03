@@ -37,6 +37,7 @@ export function SettingsPage() {
     [smtpSenderName, setSmtpSenderName] = useState(
       user.smtpSenderName || user.name || "",
     ),
+    [smtpAutoSend, setSmtpAutoSend] = useState(Boolean(user.smtpAutoSend)),
     [tab, setTabState] = useState(
       ["profile", "ocr", "smtp", "gemini", "security"].includes(initialTab)
         ? initialTab
@@ -458,6 +459,28 @@ export function SettingsPage() {
                 />
               </label>
 
+              <label className="smtp-autosend-box">
+                <input
+                  type="checkbox"
+                  checked={smtpAutoSend}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setSmtpAutoSend(next);
+                    if (user.hasSmtpConfig) {
+                      save.mutate({ smtpAutoSend: next });
+                    }
+                  }}
+                />
+                <div>
+                  <strong>
+                    Tự động gửi email cảnh báo (&lt; 5 điểm) khi xác nhận lưu bảng điểm
+                  </strong>
+                  <small>
+                    Khi bạn bấm <strong>Xác nhận lưu bảng điểm</strong> trong lớp, hệ thống sẽ tự động gửi toàn bộ bảng điểm + file Excel cho các học sinh có điểm dưới 5 đã có email.
+                  </small>
+                </div>
+              </label>
+
               <div className="form-footer split">
                 <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
                   <button
@@ -512,6 +535,7 @@ export function SettingsPage() {
                     const payload: Record<string, unknown> = {
                       smtpEmail: smtpEmail.trim(),
                       smtpSenderName: smtpSenderName.trim(),
+                      smtpAutoSend,
                     };
                     if (smtpAppPassword.trim()) {
                       payload.smtpAppPassword = smtpAppPassword.trim();

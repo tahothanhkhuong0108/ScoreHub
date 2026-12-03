@@ -50,6 +50,7 @@ export const publicUser = (user: UserDoc) => ({
   hasGeminiKey: Boolean(user.geminiKey),
   smtpEmail: user.smtpEmail || "",
   smtpSenderName: user.smtpSenderName || "",
+  smtpAutoSend: Boolean(user.smtpAutoSend),
   hasSmtpConfig: Boolean(user.smtpEmail && user.smtpAppPassword),
 });
 
@@ -102,7 +103,7 @@ export async function authenticate(
     req.ownerKey = ownerKeyOf(user);
     if (req.ownerKey !== user.id) {
       const owner = await UserModel.findById(req.ownerKey)
-        .select("threshold smtpEmail smtpAppPassword smtpSenderName")
+        .select("threshold smtpEmail smtpAppPassword smtpSenderName smtpAutoSend")
         .lean();
       if (owner) {
         user.threshold = owner.threshold;
@@ -110,6 +111,7 @@ export async function authenticate(
           user.smtpEmail = owner.smtpEmail;
           user.smtpAppPassword = owner.smtpAppPassword;
           user.smtpSenderName = owner.smtpSenderName;
+          user.smtpAutoSend = owner.smtpAutoSend;
         }
       }
     }

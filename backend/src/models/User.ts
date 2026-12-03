@@ -14,6 +14,7 @@ export interface UserDoc {
   smtpEmail?: string | null;
   smtpAppPassword?: string | null;
   smtpSenderName?: string | null;
+  smtpAutoSend?: boolean;
   disabled?: boolean;
   role: UserRole;
   /** Shared data owner key: admin and teachers point to the same workspace. */
@@ -33,6 +34,7 @@ const UserSchema = new Schema<RawDoc<UserDoc>>(
     smtpEmail: { type: String, default: null, trim: true },
     smtpAppPassword: { type: String, default: null },
     smtpSenderName: { type: String, default: null, trim: true },
+    smtpAutoSend: { type: Boolean, default: false },
     disabled: { type: Boolean, default: false },
     role: { type: String, default: "user" },
     workspaceId: { type: String, default: null },

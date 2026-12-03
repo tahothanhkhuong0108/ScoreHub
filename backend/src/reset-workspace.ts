@@ -4,7 +4,7 @@ import { connectDb, disconnectDb, UserModel, SessionModel } from "./db";
 import { passwordHash } from "./auth";
 
 const collections = [
-  "classes", "class_versions", "students", "score_cells", "pages", "page_variants",
+  "classes", "students", "score_cells", "pages", "page_variants",
   "observations", "ocr_revisions", "reviews", "jobs", "activities", "import_batches",
   "ocr_report_runs",
 ];

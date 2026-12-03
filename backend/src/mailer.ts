@@ -147,22 +147,35 @@ function escapeHtml(text: string) {
     .replace(/'/g, "&#39;");
 }
 
+export function cleanSubjectName(cls: Pick<ClassReportMeta, "subject">) {
+  const s = (cls.subject || "").trim();
+  if (!s || /^tài liệu tải lên$/i.test(s)) return "";
+  return s;
+}
+
+export function formatClassLabel(name: string) {
+  const n = (name || "").trim();
+  if (!n) return "";
+  return /^lớp\b/i.test(n) ? n : `lớp ${n}`;
+}
+
 export function defaultAlertSubject(
   cls: ClassReportMeta,
   student: StudentReportInput,
   focusColumnLabel?: string,
 ) {
-  const subjectPart = cls.subject ? ` môn ${cls.subject}` : "";
+  const subj = cleanSubjectName(cls);
+  const subjectPart = subj ? ` môn ${subj}` : "";
   const colPart = focusColumnLabel ? ` (${focusColumnLabel})` : "";
-  return `[Thông báo học tập] Kết quả điểm${subjectPart}${colPart} - ${cls.name} · ${student.name || student.externalId}`;
+  return `[Thông báo học tập] Bảng điểm${subjectPart}${colPart} - ${cls.name} · ${student.name || student.externalId}`;
 }
 
 export function defaultAlertMessage() {
   return [
     "Kính gửi phụ huynh và em {ten_hoc_sinh},",
     "",
-    "Giáo viên phụ trách xin gửi thông báo kết quả kiểm tra môn {mon_hoc} của lớp {lop}.",
-    "Hiện tại em có điểm {cot_diem} đạt {diem} điểm (dưới ngưỡng 5 điểm). Gia đình và em vui lòng xem chi tiết bảng điểm bên dưới cùng tệp Excel đính kèm để kịp thời ôn tập và cải thiện trong thời gian tới.",
+    "Giáo viên phụ trách xin gửi thông báo bảng điểm học tập {mon_va_lop}.",
+    "Hiện tại em có điểm dưới ngưỡng 5 ở các mục: {cac_cot_duoi_5}. Gia đình và em vui lòng xem chi tiết toàn bộ bảng điểm bên dưới cùng tệp Excel đính kèm để kịp thời ôn tập và cải thiện trong thời gian tới.",
     "",
     "Trân trọng,",
   ].join("\n");
@@ -399,17 +412,32 @@ export function buildAlertEmailHtml(
     lowScores[0] ||
     student.scores[0];
 
+  const lowSummary = lowScores.length
+    ? lowScores
+        .map((s) => `${s.fullLabel} (${formatScoreVi(s.numeric!)})`)
+        .join(", ")
+    : focusScore
+      ? `${focusScore.fullLabel} (${focusScore.numeric !== null ? formatScoreVi(focusScore.numeric) : focusScore.raw || "—"})`
+      : "chưa có";
+  const subj = cleanSubjectName(cls);
+  const lopRaw = student.homeroom || cls.name;
+  const monVaLop = [subj ? `môn ${subj}` : "", formatClassLabel(lopRaw)]
+    .filter(Boolean)
+    .join(" của ");
+
   const vars: Record<string, string> = {
     ten_hoc_sinh: student.name || student.externalId,
     ma_hoc_sinh: student.externalId || "—",
-    lop: student.homeroom || cls.name,
-    mon_hoc: cls.subject || cls.description || cls.name,
+    lop: lopRaw,
+    mon_hoc: subj || cls.name,
+    mon_va_lop: monVaLop || cls.name,
     hoc_ky: cls.term || "",
     cot_diem: focusScore?.fullLabel || "bài kiểm tra",
     diem:
       focusScore?.numeric !== null && focusScore?.numeric !== undefined
         ? formatScoreVi(focusScore.numeric)
         : focusScore?.raw || "—",
+    cac_cot_duoi_5: lowSummary,
   };
 
   const renderedMessage = interpolateTemplate(options.message, vars);

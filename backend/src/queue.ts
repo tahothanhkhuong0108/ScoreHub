@@ -18,7 +18,6 @@ import {
 import { worker } from "./worker-client";
 import { storage, assetPath, saveDerived } from "./files";
 import { normalizeIdentifier, parseJson, type Column } from "./domain";
-import { createNewClassVersion, ensureInitialVersion } from "./versions";
 
 let draining = false;
 export const queueState = () => ({ busy: draining });
@@ -55,7 +54,6 @@ export async function drainQueue() {
         );
         continue;
       }
-      await ensureInitialVersion(job.ownerId, job.classId);
       await JobModel.updateOne(
         { _id: job.id },
         { $set: { status: "running", message: "Đang chuẩn bị OCR local…" } },
@@ -306,7 +304,10 @@ export async function drainQueue() {
         text: `OCR ${cls.name}: ${pageIds.length - errors.length}/${pageIds.length} trang hoàn tất.`,
       });
       if (status !== "failed") {
-        await createNewClassVersion(job.ownerId, job.classId, "ocr");
+        await ClassModel.updateOne(
+          { _id: job.classId, finalizedAt: { $ne: null } },
+          { $set: { dirtySinceFinalize: true } },
+        );
       }
     }
   } finally {

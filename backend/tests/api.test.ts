@@ -418,7 +418,7 @@ test("runs one named PNG per selected photo with Excel and resumes a partial run
     const disposition = image.headers.get("content-disposition")!;
     assert.ok(
       disposition.includes(expectedName) ||
-        disposition.includes(encodeURIComponent(expectedName)),
+      disposition.includes(encodeURIComponent(expectedName)),
     );
     const bytes = Buffer.from(await image.arrayBuffer());
     assert.equal(bytes.subarray(1, 4).toString(), "PNG");
@@ -454,62 +454,80 @@ test("runs one named PNG per selected photo with Excel and resumes a partial run
   assert.equal(resumed.items[1].assetId, undefined);
 });
 
-test("inline edit, student delete, and class version restore keep latest state per version", async () => {
-  const created = await request("/classes", {
-    name: "Lớp kiểm thử phiên bản",
-    columns: [{ key: "s1", label: "Điểm 1" }],
-  });
-  assert.equal(created.response.status, 201);
-  const cid = created.data.id;
+test("inline edit, student delete, and class finalize auto-send emails for < 5 scores", async () => {
+  const sentMails: any[] = [];
+  module.setSmtpTransporterFactory(() => ({
+    verify: async () => true,
+    sendMail: async (msg: any) => {
+      sentMails.push(msg);
+      return { messageId: `auto-${sentMails.length}` };
+    },
+    close: () => {},
+  }));
+  try {
+    await request("/settings", {
+      smtpEmail: "auto.teacher@gmail.com",
+      smtpAppPassword: "abcd efgh ijkl mnop",
+      smtpAutoSend: true,
+    }, cookieA, "PATCH");
 
-  const s1 = await request(`/classes/${cid}/students`, {
-    externalId: "SV001",
-    name: "Học sinh Một",
-  });
-  assert.equal(s1.response.status, 201);
-  const detail1 = (await request(`/classes/${cid}`)).data;
-  const c1Id = detail1.students[0].cells[0].id;
-  assert.equal(
-    (await request(`/classes/${cid}/cells/${c1Id}`, { value: "8.5" }, cookieA, "PATCH"))
-      .response.status,
-    200,
-  );
-  const versions1 = (await request(`/classes/${cid}/versions`)).data;
-  assert.equal(versions1.versions.length, 1);
-  const v1Id = versions1.versions[0].id;
+    const created = await request("/classes", {
+      name: "Lớp 3/6",
+      columns: [
+        { key: "s1", label: "TX 1" },
+        { key: "s2", label: "TX 2" },
+      ],
+    });
+    assert.equal(created.response.status, 201);
+    const cid = created.data.id;
 
-  // Simulate a new version v2 and mutate it (add SV002, delete SV001)
-  const v2 = await db.ClassVersion.create({
-    classId: cid,
-    ownerId: detail1.ownerId,
-    versionNumber: 2,
-    label: "Phiên bản 2",
-    source: "ocr",
-    columns: detail1.columns,
-    studentsSnapshot: [],
-    pagesSnapshot: [],
-  });
-  await db.Class.updateOne({ _id: cid }, { $set: { activeVersionId: v2.id } });
-  const s2 = await request(`/classes/${cid}/students`, {
-    externalId: "SV002",
-    name: "Học sinh Hai",
-  });
-  assert.equal(s2.response.status, 201);
-  assert.equal(
-    (await request(`/classes/${cid}/students/${s1.data.id}`, undefined, cookieA, "DELETE"))
-      .response.status,
-    200,
-  );
-  assert.equal((await request(`/classes/${cid}`)).data.students.length, 1);
-  assert.equal((await request(`/classes/${cid}`)).data.students[0].externalId, "SV002");
+    const s1 = await request(`/classes/${cid}/students`, {
+      externalId: "SV001",
+      name: "Học sinh Một",
+    });
+    const s2 = await request(`/classes/${cid}/students`, {
+      externalId: "SV002",
+      name: "Học sinh Hai",
+    });
+    assert.equal(s1.response.status, 201);
+    assert.equal(s2.response.status, 201);
 
-  // Restore v1: SV001 with score 8.5 is restored and SV002 is gone
-  const restored = await request(`/classes/${cid}/versions/${v1Id}/restore`, {});
-  assert.equal(restored.response.status, 200);
-  const afterRestore = (await request(`/classes/${cid}`)).data;
-  assert.equal(afterRestore.students.length, 1);
-  assert.equal(afterRestore.students[0].externalId, "SV001");
-  assert.equal(afterRestore.students[0].cells[0].expectedValue, "8.5");
+    await request(`/classes/${cid}/students/${s1.data.id}/contact`, {
+      email: "sv001@gmail.com",
+      phone: "0905123456",
+    }, cookieA, "PATCH");
+
+    const detail1 = (await request(`/classes/${cid}`)).data;
+    const stu1 = detail1.students.find((s: any) => s.externalId === "SV001");
+    await request(`/classes/${cid}/cells/${stu1.cells[0].id}`, { value: "3.5" }, cookieA, "PATCH");
+    await request(`/classes/${cid}/cells/${stu1.cells[1].id}`, { value: "8.0" }, cookieA, "PATCH");
+
+    // Delete s2 and verify only SV001 remains
+    assert.equal(
+      (await request(`/classes/${cid}/students/${s2.data.id}`, undefined, cookieA, "DELETE")).response.status,
+      200,
+    );
+    assert.equal((await request(`/classes/${cid}`)).data.students.length, 1);
+
+    // Finalize class -> auto-send triggers for SV001 (< 5 in TX 1)
+    const fin = await request(`/classes/${cid}/finalize`, {});
+    assert.equal(fin.response.status, 200, JSON.stringify(fin.data));
+    assert.ok(fin.data.finalizedAt);
+    assert.equal(fin.data.lowScoreCount, 1);
+    assert.equal(fin.data.emailSummary.triggered, true);
+    assert.equal(fin.data.emailSummary.sentCount, 1);
+    assert.equal(sentMails.length, 1);
+    assert.equal(sentMails[0].to, "sv001@gmail.com");
+    assert.doesNotMatch(sentMails[0].text, /lớp Lớp/);
+    assert.equal(sentMails[0].attachments.length, 1);
+
+    // Editing a cell after finalize marks dirtySinceFinalize = true
+    await request(`/classes/${cid}/cells/${stu1.cells[1].id}`, { value: "9.0" }, cookieA, "PATCH");
+    const afterEdit = (await request(`/classes/${cid}`)).data;
+    assert.equal(afterEdit.dirtySinceFinalize, true);
+  } finally {
+    module.setSmtpTransporterFactory(null);
+  }
 });
 
 test("view rotation persistence, yellow cell quick confirm, and row/column suggestions", async () => {
@@ -713,49 +731,49 @@ test("admin and teacher share one workspace; Excel template creates a class with
 test("photo jobs create one roster, fill blank cells once and compare without overwriting", async () => {
   const original = module.worker.request;
   let grade = "0";
-  const read = (raw: string) => ({raw, confidence: 0.99, blank: false, polygon: [[0,0],[1,0],[1,1],[0,1]]});
+  const read = (raw: string) => ({ raw, confidence: 0.99, blank: false, polygon: [[0, 0], [1, 0], [1, 1], [0, 1]] });
   module.worker.request = async () => ({
-    columns:[{role:"studentId",label:"Mã HS"},{role:"studentName",label:"Họ tên"},{role:"score:number:1",label:"Điểm 1"}],
-    rows:[[read("HS001"),read("Nguyễn An"),read(grade)]],
+    columns: [{ role: "studentId", label: "Mã HS" }, { role: "studentName", label: "Họ tên" }, { role: "score:number:1", label: "Điểm 1" }],
+    rows: [[read("HS001"), read("Nguyễn An"), read(grade)]],
   });
   const image = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/5n8AAAAASUVORK5CYII=", "base64");
-  const upload = async (purpose:string, classId="", requestId=crypto.randomUUID(), cookie=cookieA) => {
-    const data=new FormData();
-    for(const [k,v] of Object.entries({purpose,classId,requestId,name:"Photo test"}))data.set(k,v);
-    data.append("files",new Blob([image]),"page.png");
-    if(purpose==="structure")data.append("files",new Blob([image]),"page2.png");
-    const response=await fetch(base+"/api/photo-jobs",{method:"POST",headers:{cookie},body:data});
-    return {status:response.status,body:await response.json()};
+  const upload = async (purpose: string, classId = "", requestId = crypto.randomUUID(), cookie = cookieA) => {
+    const data = new FormData();
+    for (const [k, v] of Object.entries({ purpose, classId, requestId, name: "Photo test" })) data.set(k, v);
+    data.append("files", new Blob([image]), "page.png");
+    if (purpose === "structure") data.append("files", new Blob([image]), "page2.png");
+    const response = await fetch(base + "/api/photo-jobs", { method: "POST", headers: { cookie }, body: data });
+    return { status: response.status, body: await response.json() };
   };
-  const finish=async(jobId:string)=>{
-    for(let i=0;i<150;i++){
-      const j=await db.Job.findById(jobId).lean();
-      if(!["queued","running"].includes(j.status)){assert.equal(j.status,"completed",j.error);return;}
+  const finish = async (jobId: string) => {
+    for (let i = 0; i < 150; i++) {
+      const j = await db.Job.findById(jobId).lean();
+      if (!["queued", "running"].includes(j.status)) { assert.equal(j.status, "completed", j.error); return; }
       await wait(50);
     }
     assert.fail("Photo job timeout");
   };
   try {
-    assert.equal((await upload("structure","",crypto.randomUUID(),cookieB)).status,403);
-    const key=crypto.randomUUID(), created=await upload("structure","",key);
-    assert.equal(created.status,202,JSON.stringify(created.body));
-    const id=created.body.classId;
+    assert.equal((await upload("structure", "", crypto.randomUUID(), cookieB)).status, 403);
+    const key = crypto.randomUUID(), created = await upload("structure", "", key);
+    assert.equal(created.status, 202, JSON.stringify(created.body));
+    const id = created.body.classId;
     await finish(created.body.jobId);
-    assert.equal((await upload("structure","",key)).body.classId,id);
-    const detail=async()=>(await request("/classes/"+id)).data;
-    const cls=await detail();
-    assert.equal(cls.pages.length,2);
-    assert.equal(cls.students.length,1);
-    assert.equal(cls.students[0].cells[0].expectedValue,null);
-    for(const [purpose,value,pending] of [["entry","0",true],["entry","8",true],["compare","8",true],["compare","0",false]] as const){
-      grade=value;
-      const job=await upload(purpose,id);assert.equal(job.status,202);
+    assert.equal((await upload("structure", "", key)).body.classId, id);
+    const detail = async () => (await request("/classes/" + id)).data;
+    const cls = await detail();
+    assert.equal(cls.pages.length, 2);
+    assert.equal(cls.students.length, 1);
+    assert.equal(cls.students[0].cells[0].expectedValue, null);
+    for (const [purpose, value, pending] of [["entry", "0", true], ["entry", "8", true], ["compare", "8", true], ["compare", "0", false]] as const) {
+      grade = value;
+      const job = await upload(purpose, id); assert.equal(job.status, 202);
       await finish(job.body.jobId);
-      const cell=(await detail()).students[0].cells[0];
-      assert.equal(cell.expectedValue,"0");
-      assert.equal(cell.pendingVerification,pending);
+      const cell = (await detail()).students[0].cells[0];
+      assert.equal(cell.expectedValue, "0");
+      assert.equal(cell.pendingVerification, pending);
     }
-  } finally {module.worker.request=original;}
+  } finally { module.worker.request = original; }
 });
 
 test("Google SMTP settings, per-student Excel report, low-score email send and resend", async () => {
@@ -766,7 +784,7 @@ test("Google SMTP settings, per-student Excel report, low-score email send and r
       sentMails.push(msg);
       return { messageId: `mock-${sentMails.length}` };
     },
-    close: () => {},
+    close: () => { },
   }));
   try {
     // 1. Save SMTP credentials and ensure App Password is never leaked

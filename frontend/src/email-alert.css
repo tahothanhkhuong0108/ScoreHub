@@ -85,6 +85,43 @@
   color: #0d4a3e;
 }
 
+label.smtp-autosend-box {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 12px 14px;
+  margin-top: 14px;
+  border-radius: 10px;
+  border: 1px solid #d5e6df;
+  background: #f6fbf9;
+  cursor: pointer;
+}
+
+label.smtp-autosend-box input[type="checkbox"] {
+  width: 17px;
+  min-width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: #087b63;
+  flex: 0 0 auto;
+}
+
+label.smtp-autosend-box strong {
+  display: block;
+  font-size: 13px;
+  color: #0d4a3e;
+}
+
+label.smtp-autosend-box small {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #4b5563;
+  line-height: 1.45;
+}
+
 /* Red-band email action bar inside GradeAnalysis */
 .roster-red-alert-bar {
   display: flex;
@@ -349,27 +386,79 @@
   gap: 9px;
 }
 
-.email-filter-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
+.email-two-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
 }
 
-.email-filter-tabs button {
-  font-size: 11.5px;
-  font-weight: 600;
-  padding: 4px 8px;
-  border-radius: 6px;
+.email-two-tabs button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
   border: 1px solid #dce5e0;
   background: #ffffff;
   color: #4b5563;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
+  transition: all 0.15s;
 }
 
-.email-filter-tabs button.active {
+.email-two-tabs button span {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: #f1f5f3;
+  color: #374151;
+}
+
+.email-two-tabs button.active {
   background: #0d4a3e;
   border-color: #0d4a3e;
   color: #ffffff;
+}
+
+.email-two-tabs button.active span {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.email-two-tabs button.active.warn {
+  background: #b45309;
+  border-color: #b45309;
+  color: #ffffff;
+}
+
+.email-low-col-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-left: 24px;
+}
+
+.email-low-col-tags span {
+  font-size: 10.5px;
+  font-weight: 650;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #fff1f3;
+  color: #be123c;
+  border: 1px solid #fecdd3;
+}
+
+.email-recipient-sub.no-pad,
+.email-inline-form.no-pad {
+  padding-left: 0;
+}
+
+.email-mini-red {
+  color: #be123c;
+  font-weight: 650;
 }
 
 .email-select-bar {
@@ -1000,5 +1089,157 @@ label.email-excel-toggle input[type="checkbox"] {
   .email-preview-pane {
     overflow: visible;
   }
+}
+
+/* Finalize class modal & status */
+.finalize-save-btn {
+  border-color: #bfe6d9;
+  background: #edf8f4;
+  color: #0d4a3e;
+}
+
+.finalize-save-btn:hover:not(:disabled) {
+  background: #d8f1e7;
+}
+
+.finalize-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.finalize-status-pill.clean {
+  background: #edf8f4;
+  color: #087b63;
+  border: 1px solid #bfe6d9;
+}
+
+.finalize-status-pill.dirty {
+  background: #fff8eb;
+  color: #a66709;
+  border: 1px solid #fde68a;
+}
+
+.finalize-modal-body {
+  display: grid;
+  gap: 14px;
+}
+
+.finalize-intro {
+  margin: 0;
+  font-size: 13px;
+  color: #374151;
+  line-height: 1.5;
+}
+
+.finalize-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.finalize-summary-grid > div {
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  padding: 9px 12px;
+  display: grid;
+  gap: 2px;
+}
+
+.finalize-summary-grid span {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.finalize-summary-grid strong {
+  font-size: 14px;
+  color: #111827;
+}
+
+.finalize-autosend-panel {
+  background: #f4fbf8;
+  border: 1px solid #bfe6d9;
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: grid;
+  gap: 10px;
+}
+
+label.finalize-check-row {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  cursor: pointer;
+}
+
+label.finalize-check-row input[type="checkbox"] {
+  width: 16px;
+  min-width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: #087b63;
+  flex: 0 0 auto;
+}
+
+label.finalize-check-row strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  color: #0d4a3e;
+}
+
+label.finalize-check-row small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #4b5563;
+}
+
+label.finalize-check-row.sub {
+  padding-left: 26px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #374151;
+}
+
+.finalize-done-box {
+  display: grid;
+  gap: 12px;
+}
+
+.finalize-done-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #087b63;
+}
+
+.finalize-done-head strong {
+  font-size: 15px;
+  color: #0d4a3e;
+}
+
+.finalize-done-head p {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.finalize-done-mail {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #edf8f4;
+  border: 1px solid #bfe6d9;
+  font-size: 12.5px;
+  color: #0d4a3e;
 }
 

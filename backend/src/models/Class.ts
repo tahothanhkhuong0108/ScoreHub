@@ -42,7 +42,9 @@ export interface ClassDoc {
   columns: ClassColumnDef[];
   excelColumns?: ClassExcelColumnDef[];
   columnsJson: string;
-  activeVersionId: string | null;
+  finalizedAt?: Date | null;
+  finalizedByUserId?: string | null;
+  dirtySinceFinalize?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -78,7 +80,9 @@ const ClassSchema = new Schema<RawDoc<ClassDoc>>(
     columns: { type: [ClassColumnSchema], default: [] },
     excelColumns: { type: Schema.Types.Mixed, default: undefined },
     columnsJson: { type: String, default: "[]" },
-    activeVersionId: { type: String, default: null },
+    finalizedAt: { type: Date, default: null },
+    finalizedByUserId: { type: String, default: null },
+    dirtySinceFinalize: { type: Boolean, default: false },
   },
   { ...schemaOptions, timestamps: true },
 );

@@ -7,13 +7,6 @@ export {
   type ClassColumnDef,
   type ClassTemplateType,
 } from "./Class";
-export {
-  ClassVersionModel,
-  type ClassVersionDoc,
-  type ClassVersionStudentSnapshot,
-  type ClassVersionCellSnapshot,
-  type ClassVersionPageSnapshot,
-} from "./ClassVersion";
 export { StudentModel, type StudentDoc } from "./Student";
 export { ScoreCellModel, type ScoreCellDoc } from "./ScoreCell";
 export { PageModel, type PageDoc } from "./Page";
