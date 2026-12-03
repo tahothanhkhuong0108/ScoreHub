@@ -18,6 +18,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Columns2,
   FileSpreadsheet,
   GraduationCap,
@@ -1548,6 +1549,21 @@ export function ClassPage() {
                                 />
                               ) : (
                                 <div className="id-column-inner meta-cell-inner">
+                                  {kind === "stt" && (
+                                    <button
+                                      type="button"
+                                      className={`row-expand-btn ${isExpanded ? "is-open" : ""}`}
+                                      title={isExpanded ? "Đóng ảnh bằng chứng" : "Mở ảnh bằng chứng"}
+                                      aria-label={isExpanded ? "Đóng ảnh bằng chứng" : "Mở ảnh bằng chứng"}
+                                      aria-expanded={isExpanded}
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setExpandedStudentId(isExpanded ? null : student.id);
+                                      }}
+                                    >
+                                      {isExpanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                                    </button>
+                                  )}
                                   <div className="meta-value-wrap">
                                     {bold ? (
                                       <strong>{displayValue || "—"}</strong>
@@ -1743,6 +1759,7 @@ export function ClassPage() {
                                     ) : (
                                       <div className="row-evidence-empty">
                                         <ScanLine size={15} />
+                                        <span>Chưa có bằng chứng ảnh cho học sinh này.</span>
                                         {cls.pages.length > 0 && (
                                           <button
                                             type="button"
@@ -1757,17 +1774,28 @@ export function ClassPage() {
                                         )}
                                       </div>
                                     )}
-                                    {firstCell && (
+                                    <div className="row-evidence-actions">
+                                      {firstCell && (
+                                        <button
+                                          type="button"
+                                          className="icon-button row-evidence-detail"
+                                          title="Chi tiết"
+                                          aria-label="Chi tiết"
+                                          onClick={() => select(firstCell.id)}
+                                        >
+                                          <ArrowRight size={15} />
+                                        </button>
+                                      )}
                                       <button
                                         type="button"
-                                        className="icon-button row-evidence-detail"
-                                        title="Chi tiết"
-                                        aria-label="Chi tiết"
-                                        onClick={() => select(firstCell.id)}
+                                        className="icon-button row-evidence-close"
+                                        title="Đóng"
+                                        aria-label="Đóng"
+                                        onClick={() => setExpandedStudentId(null)}
                                       >
-                                        <ArrowRight size={15} />
+                                        <X size={15} />
                                       </button>
-                                    )}
+                                    </div>
                                   </div>
                                 </td>
                               </tr>
