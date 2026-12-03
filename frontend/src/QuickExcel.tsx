@@ -4,44 +4,88 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { api, post } from "./api";
 import type { Draft } from "./types";
-import { Modal, ErrorBox } from "./ui";
+import { Modal, ErrorBox, useToast } from "./ui";
 
-export function QuickExcel({ onPhoto }: { onPhoto: (camera:boolean) => void }) {
+type SheetChoice = { id: string; selected: boolean; className: string };
+
+export function QuickExcel({ onPhoto }: { onPhoto: (camera: boolean) => void }) {
   const menu = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [index, setIndex] = useState(0);
-  const [name, setName] = useState("");
+  const [choices, setChoices] = useState<SheetChoice[]>([]);
   const navigate = useNavigate();
   const client = useQueryClient();
+  const toast = useToast();
+
   const preview = useMutation({
     mutationFn: async (file: File) => {
       const form = new FormData();
       form.append("files", file);
       const draft = await api<Draft & { id: string }>("/imports", { method: "POST", body: form });
-      if (!draft.sheets.length) throw new Error("Không tìm thấy sheet có cột họ tên hoặc mã học sinh.");
+      if (!draft.sheets.length) throw new Error("Không tìm thấy sheet có cột STT và mã học sinh.");
       return draft;
     },
     onSuccess: draft => {
-      setIndex(0);
-      setName(draft.sheets[0].name);
+      setChoices(
+        draft.sheets.map(s => ({
+          id: s.id,
+          selected: true,
+          className: (s.className || s.name || "").trim(),
+        })),
+      );
     },
   });
-  const sheet = preview.data?.sheets[index];
+
+  const sheets = preview.data?.sheets ?? [];
+  const selectedChoices = choices.filter(c => c.selected);
+  const allSelected = choices.length > 0 && selectedChoices.length === choices.length;
+
+  function updateChoice(id: string, patch: Partial<SheetChoice>) {
+    setChoices(prev => prev.map(c => (c.id === id ? { ...c, ...patch } : c)));
+  }
+
+  function toggleAll(nextSelected: boolean) {
+    setChoices(prev => prev.map(c => ({ ...c, selected: nextSelected })));
+  }
+
   const create = useMutation({
-    mutationFn: () => post<{ classIds: string[] }>(`/imports/${preview.data!.id}/commit`, {
-      sheets: preview.data!.sheets.map(s => ({
-        id: s.id, className: s.id === sheet!.id ? name.trim() : s.name,
-        selected: s.id === sheet!.id, columns: s.columns,
-      })),
-      images: [],
-    }),
+    mutationFn: () =>
+      post<{ classIds: string[] }>(`/imports/${preview.data!.id}/commit`, {
+        sheets: sheets.map(s => {
+          const ch = choices.find(c => c.id === s.id);
+          return {
+            id: s.id,
+            className: (ch?.className || s.className || s.name).trim(),
+            selected: Boolean(ch?.selected),
+            columns: s.columns,
+          };
+        }),
+        images: [],
+      }),
     onSuccess: result => {
       void client.invalidateQueries({ queryKey: ["classes"] });
       void client.invalidateQueries({ queryKey: ["overview"] });
-      navigate(`/classes/${result.classIds[0]}`);
+      setOpen(false);
+      toast(
+        result.classIds.length === 1
+          ? "Đã tạo lớp mới thành công."
+          : `Đã tạo ${result.classIds.length} lớp mới thành công.`,
+      );
+      navigate(result.classIds.length === 1 ? `/classes/${result.classIds[0]}` : "/classes");
     },
   });
+
   const busy = preview.isPending || create.isPending;
+  const canCreate =
+    !busy &&
+    selectedChoices.length > 0 &&
+    selectedChoices.every(c => {
+      const s = sheets.find(x => x.id === c.id);
+      return Boolean(s && s.rows.length > 0 && c.className.trim());
+    });
+
+  const singleSheet = sheets.length === 1 ? sheets[0] : null;
+  const singleChoice = singleSheet ? choices.find(c => c.id === singleSheet.id) : null;
+
   return <>
     <button className="button secondary" aria-label="Tạo lớp" popoverTarget="create-class-options" onClick={event => {
       const bounds = event.currentTarget.getBoundingClientRect();
@@ -51,11 +95,11 @@ export function QuickExcel({ onPhoto }: { onPhoto: (camera:boolean) => void }) {
       }
     }}>Tạo lớp<ChevronDown size={14} /></button>
     <div id="create-class-options" className="create-class-options" popover="auto" ref={menu}>
-
       <button onClick={() => {
         menu.current?.hidePopover();
         preview.reset();
         create.reset();
+        setChoices([]);
         setOpen(true);
       }}>Tạo lớp từ Excel</button>
       <button onClick={() => { menu.current?.hidePopover(); onPhoto(true); }}>Tạo lớp bằng trình quét</button>
@@ -77,7 +121,11 @@ export function QuickExcel({ onPhoto }: { onPhoto: (camera:boolean) => void }) {
           <span>Chọn file bảng điểm (.xlsx)</span>
           <input type="file" accept=".xlsx" disabled={busy} onChange={e => {
             const file = e.target.files?.[0];
-            if (file) { create.reset(); preview.mutate(file); }
+            if (file) {
+              create.reset();
+              setChoices([]);
+              preview.mutate(file);
+            }
           }} />
         </label>
         {preview.isPending && (
@@ -87,44 +135,125 @@ export function QuickExcel({ onPhoto }: { onPhoto: (camera:boolean) => void }) {
           </p>
         )}
         {preview.error && <ErrorBox error={preview.error} />}
-        {sheet && <>
-          {preview.data!.sheets.length > 1 && <label>Sheet<select value={index} disabled={busy} onChange={e => {
-            const next = Number(e.target.value); setIndex(next); setName(preview.data!.sheets[next].name);
-          }}>{preview.data!.sheets.map((s,i) => <option key={s.id} value={i}>{s.name}</option>)}</select></label>}
-          <label>Tên lớp<input value={name} maxLength={200} onChange={e => setName(e.target.value)} /></label>
+
+        {singleSheet && singleChoice && <>
+          <label>
+            Tên lớp
+            <input
+              value={singleChoice.className}
+              maxLength={200}
+              disabled={busy}
+              onChange={e => updateChoice(singleSheet.id, { className: e.target.value })}
+            />
+          </label>
           <div className="excel-preview-card">
             <div className="excel-preview-stat">
               <FileSpreadsheet size={15} />
-              <strong>{sheet.rows.length} học sinh</strong>
-              <span>· {sheet.columns.length} cột điểm</span>
+              <strong>{singleSheet.rows.length} học sinh</strong>
+              <span>· {singleSheet.columns.length} cột điểm</span>
             </div>
             <div className="excel-preview-cols">
               <span>Cột điểm:</span>
-              {sheet.columns.length ? (
+              {singleSheet.columns.length ? (
                 <div className="excel-col-chips">
-                  {sheet.columns.map(c => <span key={c.key} className="excel-col-chip">{c.label}</span>)}
+                  {singleSheet.columns.map(c => <span key={c.key} className="excel-col-chip">{c.label}</span>)}
                 </div>
-              ) : <small>Chưa nhận diện được cột điểm</small>}
+              ) : <small>Chưa có cột điểm (sẽ tự tạo khi nhập điểm từ ảnh)</small>}
             </div>
-            {sheet.headers.some(h => !sheet.columns.some(c => c.sourceColumn === h.index)) && (
+            {singleSheet.headers.some(h => !singleSheet.columns.some(c => c.sourceColumn === h.index)) && (
               <div className="excel-preview-cols">
                 <span>Cột thông tin:</span>
-                <small>{sheet.headers.filter(h => !sheet.columns.some(c => c.sourceColumn === h.index)).map(h => h.label).join(", ")}</small>
+                <small>{singleSheet.headers.filter(h => !singleSheet.columns.some(c => c.sourceColumn === h.index)).map(h => h.label).join(", ")}</small>
               </div>
             )}
           </div>
         </>}
+
+        {sheets.length > 1 && (
+          <div className="quick-excel-multi">
+            <div className="quick-excel-toolbar">
+              <label className="quick-excel-select-all">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  disabled={busy}
+                  onChange={e => toggleAll(e.target.checked)}
+                />
+                <span>Chọn tất cả ({selectedChoices.length}/{sheets.length} sheet)</span>
+              </label>
+              <span className="quick-excel-count">
+                Tick lớp cần tạo &amp; sửa tên trực tiếp
+              </span>
+            </div>
+            <div className="quick-excel-sheet-list">
+              {sheets.map(s => {
+                const ch = choices.find(c => c.id === s.id);
+                if (!ch) return null;
+                return (
+                  <div
+                    key={s.id}
+                    className={`quick-excel-sheet-item${ch.selected ? " is-selected" : ""}`}
+                  >
+                    <div className="quick-excel-sheet-row">
+                      <input
+                        type="checkbox"
+                        checked={ch.selected}
+                        disabled={busy}
+                        aria-label={`Chọn sheet ${s.name}`}
+                        onChange={e => updateChoice(s.id, { selected: e.target.checked })}
+                      />
+                      <input
+                        className="quick-excel-sheet-name"
+                        value={ch.className}
+                        maxLength={200}
+                        disabled={busy || !ch.selected}
+                        placeholder="Nhập tên lớp…"
+                        onChange={e => updateChoice(s.id, { className: e.target.value })}
+                      />
+                      <span className="quick-excel-sheet-tag" title={`Sheet: ${s.name}`}>
+                        {s.name}
+                      </span>
+                    </div>
+                    <div className="excel-preview-stat">
+                      <FileSpreadsheet size={14} />
+                      <strong>{s.rows.length} học sinh</strong>
+                      <span>· {s.columns.length} cột điểm</span>
+                    </div>
+                    {ch.selected && (
+                      s.columns.length > 0 ? (
+                        <div className="excel-col-chips">
+                          {s.columns.map(c => (
+                            <span key={c.key} className="excel-col-chip">{c.label}</span>
+                          ))}
+                        </div>
+                      ) : (
+                        <small className="quick-excel-empty-cols">
+                          Chưa có cột điểm (sẽ tự tạo khi nhập điểm từ ảnh)
+                        </small>
+                      )
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {create.error && <ErrorBox error={create.error} />}
         <div className="form-footer">
           <button type="button" className="button secondary" disabled={busy} onClick={() => setOpen(false)}>Hủy</button>
           <button
             type="button"
             className="button primary"
-            disabled={busy || !sheet || !name.trim() || !sheet.columns.length || !sheet.rows.length}
+            disabled={!canCreate}
             onClick={() => create.mutate()}
           >
             {create.isPending ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />}
-            {create.isPending ? "Đang tạo lớp…" : "Tạo lớp"}
+            {create.isPending
+              ? "Đang tạo lớp…"
+              : selectedChoices.length > 1
+                ? `Tạo ${selectedChoices.length} lớp`
+                : "Tạo lớp"}
           </button>
         </div>
       </div>

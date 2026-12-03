@@ -6788,6 +6788,96 @@ code {
   color: #1f2937;
 }
 
+.quick-excel-multi {
+  display: grid;
+  gap: 10px;
+}
+
+.quick-excel-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.quick-excel-select-all {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+  margin: 0 !important;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1f2937;
+  cursor: pointer;
+}
+
+.quick-excel-count {
+  font-size: 11px;
+  color: #6b7280;
+}
+
+.quick-excel-sheet-list {
+  display: grid;
+  gap: 8px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.quick-excel-sheet-item {
+  display: grid;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 6px;
+  background: #f9fafb;
+  opacity: 0.72;
+  transition: border-color 0.15s ease, background-color 0.15s ease, opacity 0.15s ease;
+}
+
+.quick-excel-sheet-item.is-selected {
+  border-color: #b7d3c2;
+  background: #f4faf6;
+  opacity: 1;
+}
+
+.quick-excel-sheet-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.quick-excel-sheet-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 6px 9px !important;
+  font-size: 13px !important;
+  font-weight: 500;
+  background: #fff;
+}
+
+.quick-excel-sheet-tag {
+  flex-shrink: 0;
+  max-width: 130px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: #eef2ef;
+  color: #4b5563;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.quick-excel-empty-cols {
+  font-size: 11px;
+  color: #6b7280;
+}
+
 @media (max-width: 760px) {
   .create-class-options {
     max-width: calc(100vw - 16px);
