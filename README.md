@@ -100,6 +100,21 @@ npm run db:reset-official
 - Gồm **3 bộ dữ liệu chính thức có ảnh** (`Lớp 6_5 - Toán`, `Lớp 6_6 - Toán`, `Lớp 8_4 - Toán`) — mỗi thư mục chứa file Excel chuẩn (chỉ đánh dấu `*` đỏ ở `STT` và `Mã học sinh`, có cột `Email` mặc định, toàn bộ ô điểm trống) cùng các ảnh chụp sổ điểm tương ứng để kiểm thử nhập điểm OCR.
 - Tải file mẫu Excel trống ngay trên web tại endpoint `/api/templates/class-excel`.
 
+### 3.3. Tầng 2 AI Thị giác Local — Ollama + `qwen2.5vl:3b` (100% miễn phí, tùy chọn)
+
+ScoreHub hỗ trợ tự động kết hợp **Ollama + `qwen2.5vl:3b`** (chạy offline trên máy, không cần API key) để kiểm tra lại toàn bộ các ô điểm viết tay chưa chắc chắn từ Tầng 1 (`PP-OCRv6`), kèm cập nhật `%` tiến trình trực tiếp trên giao diện. Nếu máy chưa bật Ollama, hệ thống tự động chạy bằng Tầng 1 bình thường.
+
+```powershell
+# 1. Đặt thư mục lưu model sang ổ D (tránh đầy ổ C)
+[Environment]::SetEnvironmentVariable("OLLAMA_MODELS", "D:\Ollama\models", "User")
+
+# 2. Chạy Ollama server và tải model thị giác Qwen2.5-VL-3B (~3.2 GB)
+ollama serve
+ollama pull qwen2.5vl:3b
+```
+
+*(Tùy chỉnh qua biến môi trường trong `backend/.env` nếu cần: `OLLAMA_URL=http://127.0.0.1:11434`, `OLLAMA_VISION_MODEL=qwen2.5vl:3b`, hoặc `DISABLE_OLLAMA_VISION=1` để tắt tạm thời.)*
+
 ---
 
 ## 4. Cài đặt & bật Tailscale Funnel (tự động nối máy với Vercel)

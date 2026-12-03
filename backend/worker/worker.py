@@ -485,6 +485,79 @@ def dispatch(payload):
                            min(image.height, int(max(p[1] for p in points)*image.height)+1))
                     image.crop(box).save(filename)
                 scan.setdefault('rowCrops', {})[str(i)] = str(filename)
+
+            # Build ONE single labeled contact-sheet PNG of all uncertain non-blank score cells (up to 36 cells).
+            # Because Ollama caches the image tokens in KV cache across identical-prefix prompts, querying #1..#N
+            # on the SAME sheet encodes the image ONCE (~34s) and then reads each cell in ~0.5s on CPU!
+            if not payload.get('skipScoreRefinement') and scan['rows']:
+                from score_refinement import crop_polygon
+                score_col_indices = [
+                    idx for idx, col in enumerate(scan['columns'])
+                    if str(col.get('role', '')).startswith('score:')
+                ]
+                candidates = []
+                for row_idx, row_cells in enumerate(scan['rows']):
+                    for col_idx in score_col_indices:
+                        if col_idx >= len(row_cells):
+                            continue
+                        cell = row_cells[col_idx]
+                        if cell.get('blank') or not cell.get('polygon'):
+                            continue
+                        conf = float(cell.get('confidence', 0.0) or 0.0)
+                        if conf < 0.95:
+                            candidates.append((conf, row_idx, col_idx, cell))
+                candidates.sort(key=lambda item: item[0])
+                selected = []
+                for conf, row_idx, col_idx, cell in candidates[:36]:
+                    raw_crop = crop_polygon(bgr, cell['polygon'])
+                    if raw_crop is None or not raw_crop.size or min(raw_crop.shape[:2]) < 5:
+                        continue
+                    selected.append((conf, row_idx, col_idx, cell, raw_crop))
+                if selected:
+                    n_sel = len(selected)
+                    grid_cols = min(6, max(2, int(np.ceil(np.sqrt(n_sel * 1.4)))))
+                    grid_rows = (n_sel + grid_cols - 1) // grid_cols
+                    box_w, box_h = 152, 78
+                    label_bar = 22
+                    canvas = np.full((grid_rows * box_h + 2, grid_cols * box_w + 2, 3), 255, dtype=np.uint8)
+                    sheet_cells = []
+                    for idx_num, (conf, row_idx, col_idx, cell, raw_crop) in enumerate(selected, start=1):
+                        gr = (idx_num - 1) // grid_cols
+                        gc = (idx_num - 1) % grid_cols
+                        x0, y0 = gc * box_w, gr * box_h
+                        cv2.rectangle(canvas, (x0, y0), (x0 + box_w, y0 + label_bar), (242, 245, 248), -1)
+                        cv2.putText(
+                            canvas, f'#{idx_num}', (x0 + 6, y0 + 16),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.52, (185, 28, 28), 2, cv2.LINE_AA,
+                        )
+                        ch, cw = raw_crop.shape[:2]
+                        avail_w, avail_h = box_w - 12, box_h - label_bar - 8
+                        scale = min(avail_w / float(cw), avail_h / float(ch))
+                        nw = max(8, int(round(cw * scale)))
+                        nh = max(8, int(round(ch * scale)))
+                        resized = cv2.resize(
+                            raw_crop,
+                            (nw, nh),
+                            interpolation=cv2.INTER_CUBIC if scale > 1 else cv2.INTER_AREA,
+                        )
+                        ox = x0 + (box_w - nw) // 2
+                        oy = y0 + label_bar + (box_h - label_bar - nh) // 2
+                        canvas[oy:oy + nh, ox:ox + nw] = resized
+                        cv2.rectangle(canvas, (x0, y0), (x0 + box_w, y0 + box_h), (80, 92, 108), 1)
+                        sheet_cells.append({
+                            'index': idx_num,
+                            'rowIdx': row_idx,
+                            'colIdx': col_idx,
+                            'colLabel': str(scan['columns'][col_idx].get('label', '')),
+                            'stage1Raw': str(cell.get('raw', '')),
+                            'stage1Conf': conf,
+                        })
+                    sheet_path = out / 'vision-contact-sheet.png'
+                    cv2.imwrite(str(sheet_path), canvas)
+                    scan['visionSheet'] = {
+                        'path': str(sheet_path),
+                        'cells': sheet_cells,
+                    }
         return scan
     if command=='report_ocr':
         from ocr_report import calibrated_report_image, registered_report_image, scan_report_image

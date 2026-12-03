@@ -14,6 +14,10 @@ import {
 import { fold, normalizeGrade, normalizeIdentifier, pickHighestGrade } from "./domain";
 import { reportColumnRole, type ReportScan } from "./report-data";
 import { worker } from "./worker-client";
+import {
+  refineScanWithOllamaVision,
+  type ReportScanWithVision,
+} from "./ollama-vision";
 
 export async function processPhotoPage(
   job: JobDoc,
@@ -57,7 +61,7 @@ export async function processPhotoPage(
     return undefined;
   };
   const hintProfile = inferProfile();
-  const scan: ReportScan & { rowCrops?: Record<string, string> } =
+  const scan: ReportScanWithVision =
     await worker.request(
       {
         command: "photo_ocr",
@@ -70,13 +74,19 @@ export async function processPhotoPage(
     );
   if (!scan.rows.length)
     throw new Error("Chưa nhận diện được hàng. Hãy kiểm tra ảnh gốc.");
-  const basePct = Math.min(95, Math.round(((pageIndex + 0.25) / totalPages) * 100));
+  let visionUsed = false;
+  if (!structure && scan.visionSheet?.cells?.length) {
+    const vRes = await refineScanWithOllamaVision(scan, job.id, pageIndex, totalPages);
+    visionUsed = vRes.used;
+  }
+  const saveBase = visionUsed ? 0.88 : 0.25;
+  const basePct = Math.min(95, Math.round(((pageIndex + saveBase) / totalPages) * 100));
   await JobModel.updateOne(
     { _id: job.id },
     {
       $set: {
         progressPercent: basePct,
-        message: `Đang đối chiếu ${scan.rows.length} hàng trên ảnh…`,
+        message: `Đang đối chiếu & lưu ${scan.rows.length} hàng trên ảnh…`,
       },
     },
   );
@@ -822,7 +832,7 @@ export async function processPhotoPage(
       const pct = Math.min(
         99,
         Math.round(
-          ((pageIndex + 0.25 + 0.75 * ((i + 1) / scan.rows.length)) /
+          ((pageIndex + saveBase + (1 - saveBase) * ((i + 1) / scan.rows.length)) /
             totalPages) *
           100,
         ),
