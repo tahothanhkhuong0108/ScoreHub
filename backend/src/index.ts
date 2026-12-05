@@ -2887,7 +2887,7 @@ app.get(
     book.creator = "ScoreHub";
     book.created = new Date();
     const sheet = book.addWorksheet("Bảng điểm", {
-      views: [{ state: "frozen", ySplit: 1 }],
+      views: [{ state: "frozen", ySplit: 8 }],
       pageSetup: {
         orientation: "landscape",
         fitToPage: true,
@@ -2895,115 +2895,248 @@ app.get(
         fitToHeight: 0,
       },
     });
-    const effectiveCols = getEffectiveClassColumns(cls, cls.students);
-    const maxLen: number[] = effectiveCols.map((c) => Math.max(c.label.length + 4, 10));
 
-    // Header row
-    const headerRow = sheet.addRow(effectiveCols.map((c) => c.label));
-    headerRow.height = 28;
-    headerRow.eachCell((cell) => {
-      cell.font = { name: "Arial", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-      cell.fill = {
-        type: "pattern",
-        pattern: "solid",
-        fgColor: { argb: "FF1F513B" },
-      };
-      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-      cell.border = {
-        top: { style: "thin", color: { argb: "FF163B2B" } },
-        bottom: { style: "medium", color: { argb: "FF163B2B" } },
-        left: { style: "thin", color: { argb: "FF2E6B50" } },
-        right: { style: "thin", color: { argb: "FF2E6B50" } },
-      };
+    // Extract clean class label (e.g. "Lớp 6/5 - Toán" -> "6/5") and subject/teacher metadata
+    const rawClassName = String(cls.name || "").trim();
+    const classShort = rawClassName
+      .replace(/^lớp\s+/i, "")
+      .split(/\s*[-–—]\s*/)[0]
+      .trim() || rawClassName;
+    const subjectLabel = String(cls.subject || "").trim() ||
+      (rawClassName.includes("-") ? rawClassName.split(/\s*[-–—]\s*/).slice(1).join(" - ").trim() : "Toán");
+    const teacherName = String(req.user.name || "").trim() || "Giáo viên";
+    const schoolName = String((req.user as any).school || "").trim() || "Trường THCS Nguyễn Bỉnh Khiêm";
+    const wardName = "Phường Hòa Khánh";
+    const schoolYear = "2026-2027";
+    const semesterLabel = "1";
+
+    const thinBorder = {
+      top: { style: "thin" as const, color: { argb: "FF000000" } },
+      bottom: { style: "thin" as const, color: { argb: "FF000000" } },
+      left: { style: "thin" as const, color: { argb: "FF000000" } },
+      right: { style: "thin" as const, color: { argb: "FF000000" } },
+    };
+
+    // Row 1: blank
+    sheet.addRow([]).height = 10;
+
+    // Row 2: Ward + Title
+    const r2 = sheet.addRow([wardName, "", "", "BẢNG ĐIỂM HỌC KỲ", "", "", "", "", "", "", ""]);
+    r2.height = 24;
+    sheet.mergeCells("A2:C2");
+    sheet.mergeCells("D2:K2");
+    r2.getCell(1).font = { name: "Times New Roman", size: 11, bold: true };
+    r2.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
+    r2.getCell(4).font = { name: "Times New Roman", size: 14, bold: true };
+    r2.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
+
+    // Row 3: School + School year / Semester
+    const r3 = sheet.addRow([`Trường: ${schoolName}`, "", "", `Năm học: ${schoolYear} - Học kỳ: ${semesterLabel}`, "", "", "", "", "", "", ""]);
+    r3.height = 20;
+    sheet.mergeCells("A3:C3");
+    sheet.mergeCells("D3:K3");
+    r3.getCell(1).font = { name: "Times New Roman", size: 11, bold: true };
+    r3.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
+    r3.getCell(4).font = { name: "Times New Roman", size: 11, italic: true };
+    r3.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
+
+    // Row 4: Class + Subject / Teacher
+    const r4 = sheet.addRow([`Lớp: ${classShort}`, "", "", `Môn học: ${subjectLabel} - GV: ${teacherName}`, "", "", "", "", "", "", ""]);
+    r4.height = 20;
+    sheet.mergeCells("A4:C4");
+    sheet.mergeCells("D4:K4");
+    r4.getCell(1).font = { name: "Times New Roman", size: 11, bold: true };
+    r4.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
+    r4.getCell(4).font = { name: "Times New Roman", size: 11, bold: true };
+    r4.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
+
+    // Row 5: blank
+    sheet.addRow([]).height = 10;
+
+    // Rows 6-8: Official 3-row merged table header (A..K = 11 columns)
+    const r6 = sheet.addRow([
+      "STT",
+      "Mã định danh Bộ GD&ĐT",
+      "Họ và tên",
+      "Ngày sinh",
+      "ĐĐGtx",
+      "",
+      "",
+      "",
+      "",
+      "ĐĐGgk",
+      "ĐĐGck",
+    ]);
+    const r7 = sheet.addRow(["", "", "", "", "", "", "", "", "", "", ""]);
+    const r8 = sheet.addRow(["", "", "", "", 1, 2, 3, 4, 5, "", ""]);
+    r6.height = 20;
+    r7.height = 16;
+    r8.height = 20;
+
+    sheet.mergeCells("A6:A8");
+    sheet.mergeCells("B6:B8");
+    sheet.mergeCells("C6:C8");
+    sheet.mergeCells("D6:D8");
+    sheet.mergeCells("E6:I7");
+    sheet.mergeCells("J6:J8");
+    sheet.mergeCells("K6:K8");
+
+    for (const hr of [r6, r7, r8]) {
+      for (let c = 1; c <= 11; c++) {
+        const cell = hr.getCell(c);
+        cell.font = { name: "Times New Roman", size: 11, bold: true, color: { argb: "FF000000" } };
+        cell.fill = {
+          type: "pattern",
+          pattern: "solid",
+          fgColor: { argb: "FFD9E1F2" },
+        };
+        cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+        cell.border = thinBorder;
+      }
+    }
+
+    // Map class score columns to official slots: tx1..tx5, gk, ck
+    const slotRoleMap: Record<string, string | null> = {
+      tx1: null,
+      tx2: null,
+      tx3: null,
+      tx4: null,
+      tx5: null,
+      gk: null,
+      ck: null,
+    };
+    const roleToSlot: Record<string, keyof typeof slotRoleMap> = {
+      "score:regular:1": "tx1",
+      "score:regular:2": "tx2",
+      "score:regular:3": "tx3",
+      "score:regular:4": "tx4",
+      "score:regular:5": "tx5",
+      "score:midterm": "gk",
+      "score:final": "ck",
+    };
+    const fallbackUnmapped: string[] = [];
+    for (const col of cls.columns ?? []) {
+      const role = col.role || reportColumnRole(col.label) || "";
+      const slot = roleToSlot[role];
+      if (slot && !slotRoleMap[slot]) {
+        slotRoleMap[slot] = col.key;
+      } else if (/tx\s*5|thuong\s*xuyen\s*5/i.test(foldLabel(col.label)) && !slotRoleMap.tx5) {
+        slotRoleMap.tx5 = col.key;
+      } else if (!role.startsWith("score:average")) {
+        fallbackUnmapped.push(col.key);
+      }
+    }
+    // Fill remaining empty slots only if class had non-standard column labels
+    const slotOrder: Array<keyof typeof slotRoleMap> = ["tx1", "tx2", "tx3", "tx4", "tx5", "gk", "ck"];
+    for (const key of fallbackUnmapped) {
+      const emptySlot = slotOrder.find((s) => !slotRoleMap[s]);
+      if (emptySlot) slotRoleMap[emptySlot] = key;
+    }
+
+    const readScoreVal = (cellByKey: Map<string, any>, colKey: string | null): string | number => {
+      if (!colKey) return "";
+      const c = cellByKey.get(colKey);
+      const raw = c?.finalGrade ?? c?.expectedValue ?? null;
+      if (raw === null || raw === undefined || String(raw).trim() === "") return "";
+      const num = Number(raw);
+      return Number.isFinite(num) ? num : String(raw);
+    };
+
+    // Row 9+: Student rows
+    let maxNameLen = 24;
+    cls.students.forEach((student) => {
+      const cellByKey = new Map(student.cells.map((c) => [c.columnKey, c]));
+      const fullName =
+        student.name ||
+        String(student.extraFields?.["Họ và tên"] ?? "").trim() ||
+        [
+          student.extraFields?.["Họ và tên lót"] ?? student.extraFields?.["Họ lót"],
+          student.extraFields?.["Tên"],
+        ]
+          .filter(Boolean)
+          .join(" ");
+      if (fullName.length + 4 > maxNameLen) maxNameLen = fullName.length + 4;
+      const dob = formatExportDate(
+        student.birthDate || student.extraFields?.["Ngày sinh"],
+      );
+      const values: Array<string | number> = [
+        student.ordinal,
+        String(student.externalId ?? ""),
+        fullName,
+        dob,
+        readScoreVal(cellByKey, slotRoleMap.tx1),
+        readScoreVal(cellByKey, slotRoleMap.tx2),
+        readScoreVal(cellByKey, slotRoleMap.tx3),
+        readScoreVal(cellByKey, slotRoleMap.tx4),
+        readScoreVal(cellByKey, slotRoleMap.tx5),
+        readScoreVal(cellByKey, slotRoleMap.gk),
+        readScoreVal(cellByKey, slotRoleMap.ck),
+      ];
+      const row = sheet.addRow(values);
+      row.height = 20;
+      for (let c = 1; c <= 11; c++) {
+        const cell = row.getCell(c);
+        cell.font = { name: "Times New Roman", size: 11, color: { argb: "FF000000" } };
+        cell.alignment = {
+          horizontal: c === 3 ? "left" : "center",
+          vertical: "middle",
+        };
+        if (c === 2) {
+          cell.numFmt = "@";
+        } else if (c >= 5 && typeof cell.value === "number") {
+          cell.numFmt = "0.0#";
+        }
+        cell.border = thinBorder;
+      }
     });
 
-    // Student rows (current electronic data only)
-    cls.students.forEach((student, rowIdx) => {
-      const cellByKey = new Map(student.cells.map((c) => [c.columnKey, c]));
-      const values = effectiveCols.map((col, colIdx) => {
-        let val: string | number | null = "";
-        if (col.kind === "stt") {
-          val = student.ordinal;
-        } else if (col.kind === "id") {
-          val = student.externalId;
-        } else if (col.kind === "score") {
-          const c = cellByKey.get(col.key);
-          const raw = c?.finalGrade ?? c?.expectedValue ?? null;
-          if (raw !== null && raw !== undefined && String(raw).trim() !== "") {
-            const num = Number(raw);
-            val = Number.isFinite(num) ? num : String(raw);
-          } else {
-            val = "";
-          }
-        } else {
-          const fl = foldLabel(col.label);
-          const fromExtra = student.extraFields?.[col.label];
-          if (fromExtra !== undefined && fromExtra !== null && String(fromExtra).trim() !== "") {
-            val = /ngay.*sinh/.test(fl)
-              ? formatExportDate(fromExtra)
-              : /so.*to/.test(fl) && /^\d+$/.test(String(fromExtra).trim())
-                ? Number(String(fromExtra).trim())
-                : String(fromExtra);
-          } else if (/ho.*ten/.test(fl) && !/lot/.test(fl)) {
-            val = student.name || "";
-          } else if (/ngay.*sinh/.test(fl)) {
-            val = formatExportDate(student.birthDate);
-          } else if (/lop/.test(fl)) {
-            val = student.homeroom || "";
-          } else if (/so.*to/.test(fl)) {
-            val = student.sheetCount ?? "";
-          } else {
-            val = "";
-          }
-        }
-        const len = String(val ?? "").length + 3;
-        if (len > maxLen[colIdx]) maxLen[colIdx] = len;
-        return val;
-      });
-      const row = sheet.addRow(values);
-      row.height = 22;
-      const isEven = rowIdx % 2 === 1;
-      row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
-        const col = effectiveCols[colNumber - 1];
-        const fl = foldLabel(col?.label ?? "");
-        const isLeft =
-          col?.kind === "meta" &&
-          (/ho|ten|ghi.*chu|nhan.*xet/.test(fl));
-        cell.font = { name: "Arial", size: 11, color: { argb: "FF18181B" } };
-        if (isEven) {
+    // Column widths
+    const colWidths = [6, 18, Math.min(34, maxNameLen), 13, 8, 8, 8, 8, 8, 9, 9];
+    colWidths.forEach((w, i) => {
+      sheet.getColumn(i + 1).width = w;
+    });
+
+    // Sheet 2: Hướng dẫn (exact match to official template)
+    const guide = book.addWorksheet("Hướng dẫn");
+    const guideRows: Array<Array<string | number>> = [
+      ["STT", "Tên cột ", "Hướng dẫn nhập", "Bắt buộc"],
+      [1, "Mã học sinh", "Nhập đúng theo Mã học sinh trên hệ thống", "x"],
+      [2, "Họ và tên", "Nhập đúng theo Họ và tên trên hệ thống", "x"],
+      [3, "Ngày sinh", "Nhập đúng theo Ngày sinh của HS trên hệ thống", "x"],
+      [4, "", "", ""],
+      [5, "", "", ""],
+      [6, "", "", ""],
+      [7, "", "", ""],
+      [8, "", "", ""],
+    ];
+    guideRows.forEach((vals, idx) => {
+      const row = guide.addRow(vals);
+      row.height = idx === 0 ? 22 : 20;
+      for (let c = 1; c <= 4; c++) {
+        const cell = row.getCell(c);
+        cell.font = {
+          name: "Times New Roman",
+          size: 11,
+          bold: idx === 0,
+        };
+        cell.alignment = {
+          horizontal: c === 1 || c === 4 ? "center" : "left",
+          vertical: "middle",
+        };
+        if (idx === 0) {
           cell.fill = {
             type: "pattern",
             pattern: "solid",
-            fgColor: { argb: "FFF6FAF7" },
+            fgColor: { argb: "FFD9E1F2" },
           };
         }
-        cell.alignment = {
-          horizontal: isLeft ? "left" : "center",
-          vertical: "middle",
-        };
-        if (col?.kind === "score" && typeof cell.value === "number") {
-          cell.numFmt = "0.0#";
-        }
-        cell.border = {
-          top: { style: "thin", color: { argb: "FFD4D4D8" } },
-          bottom: { style: "thin", color: { argb: "FFD4D4D8" } },
-          left: { style: "thin", color: { argb: "FFD4D4D8" } },
-          right: { style: "thin", color: { argb: "FFD4D4D8" } },
-        };
-      });
+        cell.border = thinBorder;
+      }
     });
-
-    effectiveCols.forEach((col, idx) => {
-      const fl = foldLabel(col.label);
-      const minW = col.kind === "stt" ? 8 : /ho.*ten/.test(fl) ? 24 : col.kind === "score" ? 13 : 15;
-      sheet.getColumn(idx + 1).width = Math.min(36, Math.max(minW, maxLen[idx]));
-    });
-    if (effectiveCols.length > 0) {
-      sheet.autoFilter = {
-        from: { row: 1, column: 1 },
-        to: { row: 1, column: effectiveCols.length },
-      };
-    }
+    guide.getColumn(1).width = 8;
+    guide.getColumn(2).width = 20;
+    guide.getColumn(3).width = 45;
+    guide.getColumn(4).width = 12;
 
     const safeName = cls.name.replace(/[^\p{L}\p{N} _-]/gu, "_").replace(/\s+/g, "_");
     res.attachment(`BangDiem-${safeName}.xlsx`);

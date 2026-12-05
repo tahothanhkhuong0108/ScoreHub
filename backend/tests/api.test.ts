@@ -269,10 +269,17 @@ test("API keys are private and export contains comparison and history", async ()
   assert.equal(response.status, 200);
   const book = new ExcelJS.Workbook();
   await book.xlsx.load(Buffer.from(await response.arrayBuffer()) as any);
-  assert.equal(book.worksheets.length, 1);
+  assert.equal(book.worksheets.length, 2);
   assert.equal(book.worksheets[0].name, "Bảng điểm");
-  assert.equal(book.worksheets[0].rowCount, 41);
-  assert.equal(book.worksheets[0].getCell("A1").text, "STT");
+  assert.equal(book.worksheets[1].name, "Hướng dẫn");
+  assert.equal(book.worksheets[0].rowCount, 48);
+  assert.equal(book.worksheets[0].getCell("D2").text, "BẢNG ĐIỂM HỌC KỲ");
+  assert.equal(book.worksheets[0].getCell("A6").text, "STT");
+  assert.equal(book.worksheets[0].getCell("E6").text, "ĐĐGtx");
+  assert.equal(book.worksheets[0].getCell("E8").value, 1);
+  assert.equal(book.worksheets[0].getCell("I8").value, 5);
+  assert.equal(book.worksheets[0].getCell("J6").text, "ĐĐGgk");
+  assert.equal(book.worksheets[0].getCell("K6").text, "ĐĐGck");
   assert.equal(
     (await request(`/classes/${classId}/export`, undefined, cookieB)).response
       .status,
