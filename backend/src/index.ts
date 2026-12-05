@@ -2927,38 +2927,38 @@ app.get(
 
     // Row 2: Ward + Title
     const r2 = sheet.addRow([wardName, "", "", "BẢNG ĐIỂM HỌC KỲ", "", "", "", "", "", "", ""]);
-    r2.height = 24;
+    r2.height = 20;
     sheet.mergeCells("A2:C2");
     sheet.mergeCells("D2:K2");
-    r2.getCell(1).font = { name: "Times New Roman", size: 11, bold: true };
+    r2.getCell(1).font = { name: "Times New Roman", size: 11, bold: false };
     r2.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
-    r2.getCell(4).font = { name: "Times New Roman", size: 14, bold: true };
+    r2.getCell(4).font = { name: "Times New Roman", size: 12, bold: true };
     r2.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
 
     // Row 3: School + School year / Semester
     const r3 = sheet.addRow([`Trường: ${schoolName}`, "", "", `Năm học: ${schoolYear} - Học kỳ: ${semesterLabel}`, "", "", "", "", "", "", ""]);
-    r3.height = 20;
+    r3.height = 19;
     sheet.mergeCells("A3:C3");
     sheet.mergeCells("D3:K3");
-    r3.getCell(1).font = { name: "Times New Roman", size: 11, bold: true };
+    r3.getCell(1).font = { name: "Times New Roman", size: 11, bold: false };
     r3.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
-    r3.getCell(4).font = { name: "Times New Roman", size: 11, italic: true };
+    r3.getCell(4).font = { name: "Times New Roman", size: 11, bold: false };
     r3.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
 
     // Row 4: Class + Subject / Teacher
     const r4 = sheet.addRow([`Lớp: ${classShort}`, "", "", `Môn học: ${subjectLabel} - GV: ${teacherName}`, "", "", "", "", "", "", ""]);
-    r4.height = 20;
+    r4.height = 19;
     sheet.mergeCells("A4:C4");
     sheet.mergeCells("D4:K4");
-    r4.getCell(1).font = { name: "Times New Roman", size: 11, bold: true };
+    r4.getCell(1).font = { name: "Times New Roman", size: 11, bold: false };
     r4.getCell(1).alignment = { horizontal: "left", vertical: "middle" };
-    r4.getCell(4).font = { name: "Times New Roman", size: 11, bold: true };
+    r4.getCell(4).font = { name: "Times New Roman", size: 11, bold: false };
     r4.getCell(4).alignment = { horizontal: "center", vertical: "middle" };
 
     // Row 5: blank
-    sheet.addRow([]).height = 10;
+    sheet.addRow([]).height = 14;
 
-    // Rows 6-8: Official 3-row merged table header (A..K = 11 columns)
+    // Rows 6-8: Official 3-row merged table header (A..K = 11 columns, column I hidden like CSDL Ngành)
     const r6 = sheet.addRow([
       "STT",
       "Mã định danh Bộ GD&ĐT",
@@ -2974,9 +2974,9 @@ app.get(
     ]);
     const r7 = sheet.addRow(["", "", "", "", "", "", "", "", "", "", ""]);
     const r8 = sheet.addRow(["", "", "", "", 1, 2, 3, 4, 5, "", ""]);
-    r6.height = 20;
+    r6.height = 38;
     r7.height = 16;
-    r8.height = 20;
+    r8.height = 19;
 
     sheet.mergeCells("A6:A8");
     sheet.mergeCells("B6:B8");
@@ -2989,11 +2989,12 @@ app.get(
     for (const hr of [r6, r7, r8]) {
       for (let c = 1; c <= 11; c++) {
         const cell = hr.getCell(c);
-        cell.font = { name: "Times New Roman", size: 11, bold: true, color: { argb: "FF000000" } };
-        cell.fill = {
-          type: "pattern",
-          pattern: "solid",
-          fgColor: { argb: "FFD9E1F2" },
+        const isRequiredCol = c <= 4;
+        cell.font = {
+          name: "Times New Roman",
+          size: 11,
+          bold: true,
+          color: { argb: isRequiredCol ? "FFFF0000" : "FF000000" },
         };
         cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
         cell.border = thinBorder;
@@ -3078,28 +3079,29 @@ app.get(
         readScoreVal(cellByKey, slotRoleMap.ck),
       ];
       const row = sheet.addRow(values);
-      row.height = 20;
+      row.height = 19;
       for (let c = 1; c <= 11; c++) {
         const cell = row.getCell(c);
         cell.font = { name: "Times New Roman", size: 11, color: { argb: "FF000000" } };
         cell.alignment = {
-          horizontal: c === 3 ? "left" : "center",
+          horizontal: c === 1 ? "center" : "left",
           vertical: "middle",
         };
-        if (c === 2) {
+        if (c === 2 || c === 4) {
           cell.numFmt = "@";
         } else if (c >= 5 && typeof cell.value === "number") {
-          cell.numFmt = "0.0#";
+          cell.numFmt = "General";
         }
         cell.border = thinBorder;
       }
     });
 
-    // Column widths
-    const colWidths = [6, 18, Math.min(34, maxNameLen), 13, 8, 8, 8, 8, 8, 9, 9];
+    // Column widths + hide column I (ĐĐGtx 5) to match the official CSDL Ngành sheet exactly
+    const colWidths = [6, 16, Math.min(34, maxNameLen), 12, 7, 7, 7, 7, 7, 11, 11];
     colWidths.forEach((w, i) => {
       sheet.getColumn(i + 1).width = w;
     });
+    sheet.getColumn(9).hidden = true;
 
     // Sheet 2: Hướng dẫn (exact match to official template)
     const guide = book.addWorksheet("Hướng dẫn");
