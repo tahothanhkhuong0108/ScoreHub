@@ -2210,7 +2210,7 @@ app.get(
         if (colNum === 2 || colNum === 4 || colNum === 5) {
           cell.numFmt = "@";
         } else if (colNum >= 6) {
-          cell.numFmt = "0.##";
+          cell.numFmt = "0.0#";
         }
         cell.border = {
           top: blackThin,
@@ -2982,7 +2982,7 @@ app.get(
           vertical: "middle",
         };
         if (col?.kind === "score" && typeof cell.value === "number") {
-          cell.numFmt = "0.##";
+          cell.numFmt = "0.0#";
         }
         cell.border = {
           top: { style: "thin", color: { argb: "FFD4D4D8" } },

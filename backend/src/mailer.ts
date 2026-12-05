@@ -350,7 +350,7 @@ export async function buildStudentExcelBuffer(
         color: { argb: c >= 3 ? textArgb : "FF111827" },
       };
       if (c === 3 && sc.numeric !== null) {
-        cell.numFmt = "0.##";
+        cell.numFmt = "0.0#";
       }
       cell.border = {
         top: { style: "thin", color: { argb: "FFE5E7EB" } },
@@ -382,7 +382,7 @@ export async function buildStudentExcelBuffer(
       color: { argb: c === 4 && lowCount > 0 ? "FFDC4059" : "FF111827" },
     };
     cell.alignment = { vertical: "middle", horizontal: c === 1 ? "left" : "center" };
-    if (c === 3 && avg !== null) cell.numFmt = "0.##";
+    if (c === 3 && avg !== null) cell.numFmt = "0.0#";
     cell.border = {
       top: { style: "medium", color: { argb: "FFCBD5E1" } },
       bottom: { style: "thin", color: { argb: "FFCBD5E1" } },
