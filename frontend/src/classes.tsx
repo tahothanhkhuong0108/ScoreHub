@@ -401,6 +401,7 @@ export function ClassPage() {
     [filter, setFilter] = useState<Status | "all" | "unreviewed">("all"),
     [edit, setEdit] = useState(false),
     [add, setAdd] = useState(false),
+    [exportOpen, setExportOpen] = useState(false),
     [finalizeOpen, setFinalizeOpen] = useState(false),
     [purpose, setPurpose] = useState<"entry"|"compare"|null>(null),
     [showJob, setShowJob] = useState(false),
@@ -912,10 +913,14 @@ export function ClassPage() {
           )}
         </div>
         <div className="button-group class-top-actions">
-          <a className="button secondary" href={`/api/classes/${id}/export`}>
+          <button
+            type="button"
+            className="button secondary"
+            onClick={() => setExportOpen(true)}
+          >
             <ArrowDownToLine size={15} />
             Xuất Excel
-          </a>
+          </button>
           <button
             type="button"
             className="button secondary finalize-save-btn"
@@ -1776,6 +1781,13 @@ export function ClassPage() {
       {purpose && <PhotoFlow classId={cls.id} purpose={purpose} onClose={()=>setPurpose(null)} />}
       {edit && <ClassForm initial={cls} onClose={() => setEdit(false)} />}
       {add && <AddStudent classId={cls.id} onClose={() => setAdd(false)} />}
+      {exportOpen && (
+        <ExportExcelModal
+          cls={cls}
+          defaultTeacher={user.name || ""}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
       {finalizeOpen && (
         <FinalizeClassModal
           cls={cls}
@@ -1790,6 +1802,173 @@ export function ClassPage() {
         />
       )}
     </div>
+  );
+}
+
+function ExportExcelModal({
+  cls,
+  defaultTeacher,
+  onClose,
+}: {
+  cls: ClassDetail;
+  defaultTeacher: string;
+  onClose: () => void;
+}) {
+  const rawName = String(cls.name || "").trim();
+  const defaultClassShort =
+    rawName.replace(/^lớp\s+/i, "").split(/\s*[-–—]\s*/)[0].trim() || rawName;
+  const defaultSubject =
+    String(cls.subject || "").trim() ||
+    (rawName.includes("-")
+      ? rawName.split(/\s*[-–—]\s*/).slice(1).join(" - ").trim()
+      : "Toán");
+
+  const readSaved = (k: string, fallback: string) => {
+    try {
+      return localStorage.getItem(`scorehub.export.${k}`) || fallback;
+    } catch {
+      return fallback;
+    }
+  };
+
+  const [fileName, setFileName] = useState(
+    `BangDiem_${defaultClassShort.replace(/[\\/]/g, "_")}_${defaultSubject}`,
+  );
+  const [className, setClassName] = useState(defaultClassShort);
+  const [subject, setSubject] = useState(defaultSubject);
+  const [teacher, setTeacher] = useState(() =>
+    readSaved("teacher", defaultTeacher),
+  );
+  const [school, setSchool] = useState(() =>
+    readSaved("school", "Trường THCS Nguyễn Bỉnh Khiêm"),
+  );
+  const [ward, setWard] = useState(() => readSaved("ward", "Phường Hòa Khánh"));
+  const [schoolYear, setSchoolYear] = useState(() =>
+    readSaved("schoolYear", "2026-2027"),
+  );
+  const [semester, setSemester] = useState(() => readSaved("semester", "1"));
+
+  const handleDownload = (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      if (teacher.trim()) localStorage.setItem("scorehub.export.teacher", teacher.trim());
+      if (school.trim()) localStorage.setItem("scorehub.export.school", school.trim());
+      if (ward.trim()) localStorage.setItem("scorehub.export.ward", ward.trim());
+      if (schoolYear.trim()) localStorage.setItem("scorehub.export.schoolYear", schoolYear.trim());
+      if (semester.trim()) localStorage.setItem("scorehub.export.semester", semester.trim());
+    } catch {
+      // ignore storage errors
+    }
+    const qs = new URLSearchParams();
+    if (fileName.trim()) qs.set("fileName", fileName.trim());
+    if (className.trim()) qs.set("className", className.trim());
+    if (subject.trim()) qs.set("subject", subject.trim());
+    if (teacher.trim()) qs.set("teacher", teacher.trim());
+    if (school.trim()) qs.set("school", school.trim());
+    if (ward.trim()) qs.set("ward", ward.trim());
+    if (schoolYear.trim()) qs.set("schoolYear", schoolYear.trim());
+    if (semester.trim()) qs.set("semester", semester.trim());
+    const a = document.createElement("a");
+    a.href = `/api/classes/${cls.id}/export?${qs.toString()}`;
+    a.download = `${fileName.trim() || `BangDiem-${cls.name}`}.xlsx`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    onClose();
+  };
+
+  return (
+    <Modal
+      title="Xuất bảng điểm Excel"
+      description="Kiểm tra hoặc đổi tên file và thông tin tiêu đề trước khi tải xuống."
+      onClose={onClose}
+    >
+      <form className="modal-form" onSubmit={handleDownload}>
+        <label>
+          Tên file Excel (.xlsx)
+          <input
+            value={fileName}
+            onChange={(e) => setFileName(e.target.value)}
+            placeholder="VD: BangDiem_6_5_Toan"
+            required
+          />
+        </label>
+        <div className="two-col">
+          <label>
+            Lớp
+            <input
+              value={className}
+              onChange={(e) => setClassName(e.target.value)}
+              placeholder="VD: 6/5"
+              required
+            />
+          </label>
+          <label>
+            Môn học
+            <input
+              value={subject}
+              onChange={(e) => setSubject(e.target.value)}
+              placeholder="VD: Toán"
+              required
+            />
+          </label>
+        </div>
+        <label>
+          Giáo viên
+          <input
+            value={teacher}
+            onChange={(e) => setTeacher(e.target.value)}
+            placeholder="VD: Lê Thị Phương"
+            required
+          />
+        </label>
+        <div className="two-col">
+          <label>
+            Trường
+            <input
+              value={school}
+              onChange={(e) => setSchool(e.target.value)}
+              placeholder="VD: Trường THCS Nguyễn Bỉnh Khiêm"
+            />
+          </label>
+          <label>
+            Phường / Xã
+            <input
+              value={ward}
+              onChange={(e) => setWard(e.target.value)}
+              placeholder="VD: Phường Hòa Khánh"
+            />
+          </label>
+        </div>
+        <div className="two-col">
+          <label>
+            Năm học
+            <input
+              value={schoolYear}
+              onChange={(e) => setSchoolYear(e.target.value)}
+              placeholder="VD: 2026-2027"
+            />
+          </label>
+          <label>
+            Học kỳ
+            <input
+              value={semester}
+              onChange={(e) => setSemester(e.target.value)}
+              placeholder="VD: 1"
+            />
+          </label>
+        </div>
+        <div className="modal-actions">
+          <button type="button" className="button secondary" onClick={onClose}>
+            Hủy
+          </button>
+          <button type="submit" className="button primary">
+            <ArrowDownToLine size={15} />
+            Tải file Excel
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 function SheetViewer({

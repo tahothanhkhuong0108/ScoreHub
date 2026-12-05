@@ -2896,19 +2896,24 @@ app.get(
       },
     });
 
-    // Extract clean class label (e.g. "Lớp 6/5 - Toán" -> "6/5") and subject/teacher metadata
+    // Extract clean class label (e.g. "Lớp 6/5 - Toán" -> "6/5") and subject/teacher metadata,
+    // allowing optional user overrides from Export modal query params.
+    const qStr = (key: string) =>
+      typeof req.query[key] === "string" ? req.query[key].trim() : "";
     const rawClassName = String(cls.name || "").trim();
-    const classShort = rawClassName
+    const defaultClassShort = rawClassName
       .replace(/^lớp\s+/i, "")
       .split(/\s*[-–—]\s*/)[0]
       .trim() || rawClassName;
-    const subjectLabel = String(cls.subject || "").trim() ||
+    const defaultSubject = String(cls.subject || "").trim() ||
       (rawClassName.includes("-") ? rawClassName.split(/\s*[-–—]\s*/).slice(1).join(" - ").trim() : "Toán");
-    const teacherName = String(req.user.name || "").trim() || "Giáo viên";
-    const schoolName = String((req.user as any).school || "").trim() || "Trường THCS Nguyễn Bỉnh Khiêm";
-    const wardName = "Phường Hòa Khánh";
-    const schoolYear = "2026-2027";
-    const semesterLabel = "1";
+    const classShort = qStr("className") || defaultClassShort;
+    const subjectLabel = qStr("subject") || defaultSubject;
+    const teacherName = qStr("teacher") || String(req.user.name || "").trim() || "Giáo viên";
+    const schoolName = qStr("school") || String((req.user as any).school || "").trim() || "Trường THCS Nguyễn Bỉnh Khiêm";
+    const wardName = qStr("ward") || "Phường Hòa Khánh";
+    const schoolYear = qStr("schoolYear") || "2026-2027";
+    const semesterLabel = qStr("semester") || "1";
 
     const thinBorder = {
       top: { style: "thin" as const, color: { argb: "FF000000" } },
@@ -3138,8 +3143,10 @@ app.get(
     guide.getColumn(3).width = 45;
     guide.getColumn(4).width = 12;
 
-    const safeName = cls.name.replace(/[^\p{L}\p{N} _-]/gu, "_").replace(/\s+/g, "_");
-    res.attachment(`BangDiem-${safeName}.xlsx`);
+    const rawCustomFile = qStr("fileName").replace(/\.xlsx$/i, "").trim();
+    const baseFileName = rawCustomFile || `BangDiem-${cls.name}`;
+    const safeName = baseFileName.replace(/[^\p{L}\p{N} _.-]/gu, "_").replace(/\s+/g, "_");
+    res.attachment(`${safeName}.xlsx`);
     await book.xlsx.write(res);
     res.end();
   }),
