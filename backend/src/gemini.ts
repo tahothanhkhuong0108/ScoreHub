@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { ReportScan, ReportCell } from "./report-data";
+import { pickHighestGrade } from "./domain";
 
 export class ProviderError extends Error {
   constructor(
@@ -20,13 +21,18 @@ export class InvalidGradebookImageError extends Error {
 }
 
 export const GEMINI_MODELS = [
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
   "gemini-3.5-flash-lite",
   "gemini-3.1-flash-lite",
-  "gemini-2.5-flash-lite",
-  "gemini-3.5-flash",
 ] as const;
 
 export const GEMINI_PRIMARY_MODEL = GEMINI_MODELS[0];
+
+const THINKING_BUDGET_MODELS = new Set<string>([
+  "gemini-3.6-flash",
+  "gemini-3.5-flash",
+]);
 
 function mimeFromPath(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase();
@@ -46,6 +52,18 @@ async function callGeminiWithFallback(
   for (const model of GEMINI_MODELS) {
     for (let attempt = 0; attempt < 2; attempt++) {
       let response: Response;
+      const modelPayload =
+        THINKING_BUDGET_MODELS.has(model) &&
+        payload.generationConfig &&
+        typeof payload.generationConfig === "object"
+          ? {
+              ...payload,
+              generationConfig: {
+                ...(payload.generationConfig as Record<string, unknown>),
+                thinkingConfig: { thinkingBudget: 0 },
+              },
+            }
+          : payload;
       try {
         response = await fetcher(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
@@ -56,7 +74,7 @@ async function callGeminiWithFallback(
               "x-goog-api-key": key,
             },
             signal: AbortSignal.timeout(timeoutMs),
-            body: JSON.stringify(payload),
+            body: JSON.stringify(modelPayload),
           },
         );
       } catch (err: any) {
@@ -210,13 +228,13 @@ Score column keys:
 
 Rules:
 - Crossed-out blue/black + corrected RED ink -> output ONLY the RED score.
-- Two valid scores in one cell -> output the higher score.
+- CRITICAL: If a single cell has TWO handwritten scores written side-by-side (e.g. "5,0 5,5" or "3,5 5,5" or "7 9"), transcribe BOTH numbers separated by a space (e.g. "5.0 5.5" or "3.5 5.5") — NEVER drop the second number.
 - Use "." for decimals (e.g. "8.5"). Do NOT invent averages.
 - Keep exact horizontal row alignment with STT and name.
 - To save tokens: OMIT blank score keys from "scores", and OMIT "studentId" if not printed on the sheet.
 
 Strict JSON:
-{"isGradebook":true,"columns":["tx1","tx2","gk"],"rows":[{"stt":1,"name":"Nguyễn Văn A","scores":{"tx1":"8.5","gk":"7.5"}}]}`;
+{"isGradebook":true,"columns":["tx1","tx2","gk"],"rows":[{"stt":1,"name":"Nguyễn Văn A","scores":{"tx1":"5.0 5.5","gk":"7.5"}}]}`;
 
 const EMPTY_POLY: [number, number][] = [
   [0, 0],
@@ -245,8 +263,9 @@ export async function readTableWithGemini(
       ],
       generationConfig: {
         temperature: 0,
-        maxOutputTokens: 8192,
+        maxOutputTokens: 16384,
         responseMimeType: "application/json",
+        mediaResolution: "MEDIA_RESOLUTION_HIGH",
       },
     },
     fetcher,
@@ -326,13 +345,15 @@ export async function readTableWithGemini(
       { raw: nameStr, confidence: nameStr ? 0.99 : 0, polygon: EMPTY_POLY, blank: !nameStr },
       ...detectedKeys.map((k): ReportCell => {
         const val = r.scores?.[k];
-        const raw =
+        const rawText =
           val === null || val === undefined
             ? ""
-            : String(val).trim().replace(",", ".");
-        const isBlank = !raw || raw.toLowerCase() === "null";
+            : String(val).trim().replace(/,/g, ".");
+        const isBlank = !rawText || rawText.toLowerCase() === "null";
+        // Deterministically pick the highest valid grade when a cell contains 2 scores side-by-side (e.g. "5.0 5.5" -> "5.5")
+        const resolved = isBlank ? "" : (pickHighestGrade(rawText) ?? rawText);
         return {
-          raw: isBlank ? "" : raw,
+          raw: resolved,
           confidence: isBlank ? 0 : 0.98,
           polygon: EMPTY_POLY,
           blank: isBlank,

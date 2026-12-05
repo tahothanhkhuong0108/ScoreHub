@@ -585,7 +585,7 @@ export function SettingsPage() {
               </div>
               <label>
                 Model mặc định
-                <input readOnly value="gemini-3.5-flash-lite (tự động fallback nếu bận)" />
+                <input readOnly value="gemini-3.6-flash (độ phân giải cao, tự động fallback)" />
               </label>
               <label>
                 API key
